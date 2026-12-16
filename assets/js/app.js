@@ -17,7 +17,9 @@
     seq: 'cafe_dark_seq_v1',
     prefs: 'cafe_dark_prefs_v1',
     user: 'cafe_dark_user_v1',
-    pickup: 'cafe_dark_pickup_v1'
+    pickup: 'cafe_dark_pickup_v1',
+    reviews: 'cafe_dark_reviews_v1',
+    surveys: 'cafe_dark_surveys_v1'
   };
 
   var moneyFmt = new Intl.NumberFormat('ru-RU', {
@@ -42,11 +44,21 @@
     lastFocus: null,
     toastTimer: null,
     sheetTimer: null,
-    renderedHash: ''
+    renderedHash: '',
+    reviews: [],
+    surveys: loadJSON(LS.surveys, []),
+    surveySent: false,
+    adminAuthed: false,
+    adminFilter: 'active',
+    adminSearch: ''
   };
+
+  try { state.adminAuthed = sessionStorage.getItem('cafe_admin_ok') === '1'; } catch (e) { state.adminAuthed = false; }
 
   if (!Array.isArray(state.cart)) state.cart = [];
   if (!Array.isArray(state.orders)) state.orders = [];
+  if (!Array.isArray(state.surveys)) state.surveys = [];
+  state.reviews = buildReviews(loadJSON(LS.reviews, []));
   normalizeStoredCart();
   try { localStorage.removeItem('cafe_dark_fav_v1'); } catch (e) {}
 
@@ -86,6 +98,181 @@
     el.classList.add(cls);
   }
 
+  /* ---------- заказы: номер, статусы, синхронизация ---------- */
+  var STATUS = {
+    new: { admin: 'Новый', client: 'Оформлен' },
+    preparing: { admin: 'Готовится', client: 'Готовится' },
+    ready: { admin: 'Готов', client: 'Готов к выдаче' },
+    done: { admin: 'Выдан', client: 'Выдан' },
+    canceled: { admin: 'Отменён', client: 'Отменён' }
+  };
+  var STATUS_ORDER = ['new', 'preparing', 'ready', 'done', 'canceled'];
+  function orderStatus(o) {
+    return o && STATUS[o.status] ? o.status : 'new';
+  }
+  function statusLabel(st, forAdmin) {
+    var rec = STATUS[st] || STATUS.new;
+    return forAdmin ? rec.admin : rec.client;
+  }
+  function dayKey(d) {
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function orderCodeFor(num, ts) {
+    var d = new Date(ts || Date.now());
+    var letter = 'ABCDEFG'[(d.getDay() + 6) % 7];
+    var n = parseInt(num, 10) || 0;
+    return letter + '-' + (n < 10 ? '00' : n < 100 ? '0' : '') + n;
+  }
+  function orderCode(o) {
+    if (!o) return '—';
+    if (o.code) return String(o.code);
+    var n = parseInt(o.num, 10) || 0;
+    if (n > 0) return orderCodeFor(n, o.createdAt);
+    return '№' + (o.num == null ? '—' : o.num);
+  }
+  /* Сквозной номер в пределах дня: A-001, A-002… (буква зависит от дня недели) */
+  function nextOrderSeq(now) {
+    var today = dayKey(new Date(now));
+    var stored = loadJSON(LS.seq, null);
+    var n = 0;
+    if (stored && typeof stored === 'object' && stored.date === today) {
+      n = parseInt(stored.n, 10) || 0;
+    } else if (typeof stored === 'number' || (typeof stored === 'string' && /^\d+$/.test(stored))) {
+      n = parseInt(stored, 10) || 0; // старый формат счётчика — продолжаем сегодняшнюю нумерацию
+    }
+    n += 1;
+    saveJSON(LS.seq, { date: today, n: n });
+    return n;
+  }
+  function reloadOrders() {
+    state.orders = loadJSON(LS.orders, []);
+    if (!Array.isArray(state.orders)) state.orders = [];
+    return state.orders;
+  }
+  function findOrder(id) {
+    for (var i = 0; i < state.orders.length; i++) if (state.orders[i] && state.orders[i].id === id) return state.orders[i];
+    return null;
+  }
+  function postWebhook(url, payload) {
+    if (!url) return;
+    try {
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function apiPost(action, payload) {
+    if (!CFG.ordersApiUrl) return;
+    postWebhook(CFG.ordersApiUrl, Object.assign({ action: action }, payload || {}));
+  }
+  function loadOrdersFromApi() {
+    if (!CFG.ordersApiUrl || !window.fetch) return;
+    try {
+      fetch(CFG.ordersApiUrl, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (!data) return;
+          var list = Array.isArray(data) ? data : (Array.isArray(data.orders) ? data.orders : null);
+          var touched = false;
+          if (list) {
+            var map = {};
+            state.orders.forEach(function (o) { if (o && o.id) map[o.id] = o; });
+            list.forEach(function (o) { if (o && o.id) map[o.id] = o; });
+            state.orders = Object.keys(map).map(function (k) { return map[k]; })
+              .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+            saveJSON(LS.orders, state.orders);
+            touched = true;
+          }
+          if (!Array.isArray(data) && Array.isArray(data.reviews)) {
+            mergeReviews(data.reviews);
+            touched = true;
+          }
+          if (!Array.isArray(data) && Array.isArray(data.surveys)) {
+            var sSeen = {};
+            state.surveys.forEach(function (s) { if (s && s.id) sSeen[s.id] = true; });
+            var sChanged = false;
+            data.surveys.forEach(function (s) {
+              if (s && s.id && !sSeen[s.id]) { sSeen[s.id] = true; state.surveys.push(s); sChanged = true; }
+            });
+            if (sChanged) {
+              state.surveys.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+              saveJSON(LS.surveys, state.surveys);
+            }
+          }
+          if (touched && (state.route.name === 'admin' || state.route.name === 'admin-surveys' || state.route.name === 'orders' || state.route.name === 'reviews')) {
+            var st = view.scrollTop;
+            render();
+            view.scrollTop = st;
+          }
+        })
+        .catch(function () {});
+    } catch (e) {}
+  }
+
+  /* ---------- отзывы ---------- */
+  function isSeedReview(r) {
+    return !!(r && r.id && String(r.id).indexOf('seed-') === 0);
+  }
+  function buildReviews(stored) {
+    var seeds = Array.isArray(CFG.seedReviews) ? CFG.seedReviews : [];
+    var out = seeds.slice();
+    var seen = {};
+    out.forEach(function (r) { if (r && r.id) seen[r.id] = true; });
+    (Array.isArray(stored) ? stored : []).forEach(function (r) {
+      if (!r || !r.id || isSeedReview(r) || seen[r.id]) return;
+      seen[r.id] = true;
+      out.push(r);
+    });
+    return out;
+  }
+  function persistReviews() {
+    saveJSON(LS.reviews, state.reviews.filter(function (r) { return r && !isSeedReview(r); }));
+  }
+  function reloadReviews() {
+    state.reviews = buildReviews(loadJSON(LS.reviews, []));
+  }
+  function mergeReviews(remote) {
+    if (!Array.isArray(remote) || !remote.length) return;
+    var byId = {};
+    state.reviews.forEach(function (r) { if (r && r.id) byId[r.id] = r; });
+    var changed = false;
+    remote.forEach(function (r) {
+      if (!r || !r.id) return;
+      if (!byId[r.id]) { byId[r.id] = r; changed = true; }
+    });
+    if (!changed) return;
+    state.reviews = Object.keys(byId).map(function (k) { return byId[k]; });
+    persistReviews();
+  }
+  function reviewTs(r) {
+    if (!r) return 0;
+    if (typeof r.createdAt === 'number') return r.createdAt;
+    var t = Date.parse(r.createdAt);
+    return isNaN(t) ? 0 : t;
+  }
+  function sortedReviews() {
+    return state.reviews.slice().sort(function (a, b) { return reviewTs(b) - reviewTs(a); });
+  }
+  function reviewRating(r) {
+    var n = Math.round(Number(r && r.rating) || 0);
+    return Math.max(1, Math.min(5, n));
+  }
+  function starsHTML(rating, cls) {
+    var n = Math.round(Number(rating) || 0);
+    var out = '';
+    for (var i = 1; i <= 5; i++) out += icon('star', (cls || '') + (i <= n ? ' is-on' : ''));
+    return out;
+  }
+  function formatReviewDate(ts) {
+    var d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
+    var opts = { day: 'numeric', month: 'long' };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+    try { return new Intl.DateTimeFormat('ru-RU', opts).format(d); } catch (e) { return dateFmt.format(d); }
+  }
+
   /* ---------- иконки ---------- */
   var ICON_PATHS = {
     home: '<path d="M3.5 10.6 12 3.8l8.5 6.8"/><path d="M5.6 9.4V20h12.8V9.4"/><path d="M9.8 20v-5.2h4.4V20"/>',
@@ -106,7 +293,12 @@
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2"/><circle cx="12" cy="7.7" r="1" fill="currentColor" stroke="none"/>',
     close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
-    phone: '<path d="M6.8 4.2h2.9l1.4 3.9-2 1.5a11.5 11.5 0 0 0 5.3 5.3l1.5-2 3.9 1.4v2.9a1.6 1.6 0 0 1-1.8 1.6C10.4 18.1 5.9 13.6 5.2 6a1.6 1.6 0 0 1 1.6-1.8Z"/>'
+    phone: '<path d="M6.8 4.2h2.9l1.4 3.9-2 1.5a11.5 11.5 0 0 0 5.3 5.3l1.5-2 3.9 1.4v2.9a1.6 1.6 0 0 1-1.8 1.6C10.4 18.1 5.9 13.6 5.2 6a1.6 1.6 0 0 1 1.6-1.8Z"/>',
+    star: '<path d="m12 3.8 2.55 5.16 5.7.83-4.13 4.02.98 5.68L12 16.8l-5.1 2.69.98-5.68L3.75 9.8l5.7-.83L12 3.8Z"/>',
+    chat: '<path d="M4.5 5.2h15v10.6h-7.3L7 19.6v-3.8H4.5V5.2Z"/><path d="M8.5 9.2h7M8.5 12.3h4.5"/>',
+    list: '<path d="M9 6.5h10.5M9 12h10.5M9 17.5h10.5"/><circle cx="4.8" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.5" r="1" fill="currentColor" stroke="none"/>',
+    lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+    refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.8v4.4h-4.4"/>'
   };
   function icon(name, cls) {
     return '<svg class="' + (cls || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
@@ -445,7 +637,7 @@
   }
 
   /* ---------- роутинг ---------- */
-  var KNOWN = ['home', 'menu', 'item', 'cart', 'about', 'contacts', 'profile', 'orders'];
+  var KNOWN = ['home', 'menu', 'item', 'cart', 'about', 'contacts', 'profile', 'orders', 'reviews', 'survey', 'admin', 'admin-surveys'];
   function parseRoute() {
     var raw = location.hash.replace(/^#\/?/, '');
     var qi = raw.indexOf('?');
@@ -486,7 +678,7 @@
       ? '<span></span>'
       : '<button type="button" class="icon-btn" data-back data-fallback="' + esc(opts.fallback || '#/home') + '" aria-label="Назад">' + icon('back') + '</button>';
     var right = opts.right || '<span></span>';
-    return '<header class="topbar' + (opts.left ? ' topbar--left' : '') + '">' + left +
+    return '<header class="topbar' + (opts.left ? ' topbar--left' : '') + (opts.compact ? ' topbar--compact' : '') + '">' + left +
       '<h1 class="topbar-title">' + esc(opts.title) + '</h1>' + right + '</header>';
   }
 
@@ -707,11 +899,489 @@
           '</figure>' +
           '<p class="about-lead">Небольшая кофейня с большой любовью к кофе, десертам и уюту.</p>' +
           '<p class="about-thanks">Спасибо, что вы с нами ' + icon('heart') + '</p>' +
+          '<div class="about-actions">' +
+            '<a class="about-action" href="#/reviews">' +
+              '<span class="about-action-ico">' + icon('star') + '</span>' +
+              '<span class="about-action-text"><b>Отзывы</b><small>Читать отзывы гостей и оставить свой</small></span>' +
+              '<span class="about-action-arrow">' + icon('arrow') + '</span>' +
+            '</a>' +
+            '<a class="about-action about-action--accent" href="#/survey">' +
+              '<span class="about-action-ico">' + icon('chat') + '</span>' +
+              '<span class="about-action-text"><b>Помогите нам стать лучше</b><small>Короткий опрос — 1–2 минуты</small></span>' +
+              '<span class="about-action-arrow">' + icon('arrow') + '</span>' +
+            '</a>' +
+          '</div>' +
           '<div class="about-links">' +
             '<a class="pill-link" href="#/contacts">' + icon('pin') + 'Контакты</a>' +
           '</div>' +
         '</div>' +
       '</div>';
+  }
+
+  /* ---------- отзывы ---------- */
+  function reviewCardHTML(r, extraCls) {
+    var rating = reviewRating(r);
+    var author = String(r.author || 'Гость').trim() || 'Гость';
+    var initial = author.charAt(0).toUpperCase();
+    return '' +
+      '<article class="review-card' + (extraCls ? ' ' + extraCls : '') + '">' +
+        '<div class="review-head">' +
+          '<span class="review-avatar" aria-hidden="true">' + esc(initial) + '</span>' +
+          '<span class="review-who">' +
+            '<span class="review-author">' + esc(author) + '</span>' +
+            '<span class="review-date">' + esc(formatReviewDate(reviewTs(r))) + '</span>' +
+          '</span>' +
+          '<span class="review-rating" role="img" aria-label="Оценка ' + rating + ' из 5">' + starsHTML(rating, 'star-ico') + '</span>' +
+        '</div>' +
+        '<p class="review-text">' + esc(r.text || '') + '</p>' +
+      '</article>';
+  }
+
+  function ratingInputHTML() {
+    var out = '';
+    for (var i = 5; i >= 1; i--) {
+      out += '<input class="sr-only star-radio" type="radio" name="rating" id="star-' + i + '" value="' + i + '">' +
+        '<label class="star-label" for="star-' + i + '" aria-label="' + i + ' ' + plural(i, 'звезда', 'звезды', 'звёзд') + '">' + icon('star') + '</label>';
+    }
+    return out;
+  }
+
+  function reviewsHTML() {
+    var reviews = sortedReviews();
+    var count = reviews.length;
+    var sum = 0;
+    reviews.forEach(function (r) { sum += reviewRating(r); });
+    var avg = count ? sum / count : 0;
+    var avgText = count ? avg.toFixed(1).replace('.', ',') : '—';
+    var listHTML = count
+      ? reviews.map(function (r) { return reviewCardHTML(r, state.lastReviewId === r.id ? 'review-card--new' : ''); }).join('')
+      : '<div class="reviews-empty">' +
+          '<p class="reviews-empty-title">Пока нет отзывов</p>' +
+          '<p class="reviews-empty-text">Расскажите, как вам напитки и десерты — ваш отзыв появится здесь первым.</p>' +
+        '</div>';
+    var prefill = state.user && state.user.first_name ? state.user.first_name : '';
+    return '' +
+      '<div class="screen screen--reviews decor">' +
+        topbar({ title: 'Отзывы', left: true, fallback: '#/about' }) +
+        '<div class="reviews-body">' +
+          '<section class="reviews-summary" aria-label="Рейтинг кофейни">' +
+            '<div class="reviews-summary-score">' +
+              '<span class="reviews-avg num">' + esc(avgText) + '</span>' +
+              '<span class="reviews-avg-meta">' +
+                '<span class="reviews-stars" role="img" aria-label="Средняя оценка ' + esc(avgText) + ' из 5">' + starsHTML(avg, 'star-ico') + '</span>' +
+                '<span class="reviews-count">' + count + ' ' + plural(count, 'отзыв', 'отзыва', 'отзывов') + '</span>' +
+              '</span>' +
+            '</div>' +
+            '<button type="button" class="btn btn-cream btn-block" data-action="scroll-review-form">Оставить отзыв</button>' +
+          '</section>' +
+          '<section class="reviews-list" aria-label="Отзывы гостей">' + listHTML + '</section>' +
+          '<section class="review-form-card" id="review-form-card" aria-labelledby="review-form-title">' +
+            '<h2 class="section-title" id="review-form-title">Оставить отзыв</h2>' +
+            '<form id="review-form" novalidate>' +
+              '<fieldset class="rating-field">' +
+                '<legend>Ваша оценка <span class="survey-req" aria-hidden="true">*</span></legend>' +
+                '<div class="stars-input">' + ratingInputHTML() + '</div>' +
+                '<p class="field-error" id="review-rating-err" hidden></p>' +
+              '</fieldset>' +
+              '<div class="field">' +
+                '<label for="review-author">Имя <span>необязательно</span></label>' +
+                '<input id="review-author" name="author" type="text" autocomplete="given-name" maxlength="40" placeholder="Как вас зовут" value="' + esc(prefill) + '">' +
+              '</div>' +
+              '<div class="field">' +
+                '<label for="review-text">Отзыв <span class="survey-req" aria-hidden="true">*</span></label>' +
+                '<textarea id="review-text" name="text" rows="4" maxlength="600" placeholder="Расскажите о напитках, десертах и обслуживании…" aria-describedby="review-text-err"></textarea>' +
+                '<p class="field-error" id="review-text-err" hidden></p>' +
+              '</div>' +
+              '<button type="submit" class="btn btn-cream btn-block">Опубликовать отзыв</button>' +
+            '</form>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* ---------- опрос «Помогите нам стать лучше» ---------- */
+  function surveyChoiceHTML(type, qid, value, label) {
+    var id = 'sv-' + qid + '-' + value;
+    return '<label class="choice" for="' + esc(id) + '">' +
+      '<input class="sr-only" type="' + type + '" id="' + esc(id) + '" name="' + qid + '" value="' + esc(value) + '">' +
+      '<span class="choice-mark" aria-hidden="true"></span>' +
+      '<span class="choice-text">' + esc(label) + '</span>' +
+    '</label>';
+  }
+  function surveyRadioQ(num, qid, title, options, follow) {
+    return '<fieldset class="survey-q' + (follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '"' + (follow ? ' hidden' : '') + '>' +
+      '<legend class="survey-q-title"><span class="survey-q-num">' + num + '</span><span>' + esc(title) + ' <span class="survey-req" aria-label="обязательный вопрос">*</span></span></legend>' +
+      '<div class="choice-list">' + options.map(function (o) { return surveyChoiceHTML('radio', qid, o[0], o[1]); }).join('') + '</div>' +
+      '<p class="field-error survey-err" data-err-for="' + qid + '" hidden></p>' +
+    '</fieldset>';
+  }
+  function surveyTextQ(num, qid, title, hint, placeholder, opts) {
+    opts = opts || {};
+    var id = 'sv-' + qid + '-text';
+    var control = opts.textarea
+      ? '<textarea class="survey-textarea" id="' + id + '" name="' + qid + '" rows="3" maxlength="1000" placeholder="' + esc(placeholder) + '"></textarea>'
+      : '<input class="survey-input" id="' + id + '" name="' + qid + '" type="text" maxlength="200" autocomplete="off" placeholder="' + esc(placeholder) + '">';
+    return '<div class="survey-q' + (opts.follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '"' + (opts.follow ? ' hidden' : '') + '>' +
+      '<label class="survey-q-title survey-q-title--block" for="' + id + '"><span class="survey-q-num">' + num + '</span>' +
+        '<span>' + esc(title) + (hint ? '<small class="survey-q-hint">' + esc(hint) + '</small>' : '') + '</span>' +
+      '</label>' +
+      control +
+      '<p class="field-error survey-err" data-err-for="' + qid + '" hidden></p>' +
+    '</div>';
+  }
+  function surveyChecksQ(num, qid, title, options, follow) {
+    return '<fieldset class="survey-q' + (follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '"' + (follow ? ' hidden' : '') + '>' +
+      '<legend class="survey-q-title"><span class="survey-q-num">' + num + '</span><span>' + esc(title) + ' <span class="survey-req" aria-label="обязательный вопрос">*</span></span></legend>' +
+      '<p class="survey-q-hint">Можно выбрать несколько вариантов.</p>' +
+      '<div class="choice-list">' + options.map(function (o) { return surveyChoiceHTML('checkbox', qid, o[0], o[1]); }).join('') + '</div>' +
+      '<div class="survey-other" id="q7-other-wrap" hidden>' +
+        '<label class="sr-only" for="sv-q7-other-text">Другое: что именно не понравилось</label>' +
+        '<input class="survey-input" id="sv-q7-other-text" name="q7_other" type="text" maxlength="200" autocomplete="off" placeholder="Напишите, что именно…">' +
+      '</div>' +
+      '<p class="field-error survey-err" data-err-for="' + qid + '" hidden></p>' +
+    '</fieldset>';
+  }
+
+  function surveyDoneHTML() {
+    return '' +
+      '<div class="screen screen--survey decor">' +
+        topbar({ title: 'Помогите нам стать лучше', left: true, fallback: '#/about', compact: true }) +
+        '<div class="survey-done">' +
+          '<div class="success-ico">' + icon('check') + '</div>' +
+          '<h2 class="empty-title">Спасибо за ответы!</h2>' +
+          '<p class="empty-text">Ваши ответы помогут нам улучшить качество напитков и обслуживания. Мы обязательно всё учтём.</p>' +
+          '<a class="btn btn-cream" href="#/about">Вернуться в «О нас»</a>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function surveyHTML() {
+    if (state.surveySent) return surveyDoneHTML();
+    return '' +
+      '<div class="screen screen--survey decor">' +
+        topbar({ title: 'Помогите нам стать лучше', left: true, fallback: '#/about', compact: true }) +
+        '<div class="survey-body">' +
+          '<section class="survey-intro">' +
+            '<h2 class="survey-intro-title">Дорогой гость!</h2>' +
+            '<p>Мы хотим сделать наше кафе ещё лучше! Будем благодарны, если вы уделите 1–2 минуты и ответите на несколько вопросов. Ваши ответы помогут нам улучшить качество напитков и обслуживания.</p>' +
+            '<p class="survey-required-note"><span class="survey-req">*</span> — обязательные вопросы</p>' +
+          '</section>' +
+          '<form id="survey-form" class="survey-form" novalidate>' +
+            surveyRadioQ(1, 'q1', 'Как часто вы посещаете наше кафе?', [
+              ['daily', 'Каждый день'],
+              ['weekly', 'Несколько раз в неделю'],
+              ['monthly', 'Несколько раз в месяц'],
+              ['rarely', 'Редко']
+            ]) +
+            surveyTextQ(2, 'q2', 'Кто из бариста, по вашему мнению, готовит самые вкусные напитки?', 'Можно указать имя нескольких сотрудников.', 'Имена бариста…') +
+            surveyTextQ(3, 'q3', 'Кто из бариста, по вашему мнению, лучше всего обслуживает гостей?', 'Внимательность, приветливость, скорость, доброжелательность.', 'Имена бариста…') +
+            surveyRadioQ(4, 'q4', 'Бывали ли случаи, когда вам не нравилось качество приготовленного напитка?', [
+              ['no', 'Нет, всегда доволен(а)'],
+              ['sometimes', 'Иногда'],
+              ['often', 'Часто']
+            ]) +
+            surveyTextQ(5, 'q5', 'Если да, с кем из бариста это происходило?', '', 'Имя бариста…', { follow: true }) +
+            surveyRadioQ(6, 'q6', 'Бывали ли ситуации, когда вам не нравилось обслуживание?', [
+              ['no', 'Нет, всегда доволен(а)'],
+              ['sometimes', 'Иногда'],
+              ['often', 'Часто']
+            ]) +
+            surveyChecksQ(7, 'q7', 'Если да, что именно вам не понравилось?', [
+              ['rudeness', 'Недоброжелательность или грубость'],
+              ['attention', 'Отсутствие внимания к гостю'],
+              ['slow', 'Медленное обслуживание'],
+              ['order', 'Невнимательность при принятии заказа'],
+              ['other', 'Другое']
+            ], true) +
+            surveyTextQ(8, 'q8', 'Есть ли бариста, к которому вы предпочитаете не обращаться?', 'Если да, почему?', 'Расскажите…') +
+            surveyTextQ(9, 'q9', 'Что нам стоит улучшить, чтобы вы чаще возвращались к нам?', '', 'Ваши пожелания…', { textarea: true }) +
+            '<button type="submit" class="btn btn-cream btn-block survey-submit">Отправить ответы</button>' +
+          '</form>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* ---------- панель кассира ---------- */
+  function adminLoginHTML() {
+    return '' +
+      '<div class="screen screen--admin">' +
+        topbar({ title: 'Панель кассира', left: true, fallback: '#/profile' }) +
+        '<div class="admin-login">' +
+          '<div class="admin-login-ico">' + icon('lock') + '</div>' +
+          '<h2 class="admin-login-title">Вход для сотрудников</h2>' +
+          '<p class="admin-login-text">Введите код доступа, чтобы открыть заказы и менять их статусы.</p>' +
+          '<form id="admin-login-form" class="admin-login-form" novalidate>' +
+            '<div class="field">' +
+              '<label for="admin-pin">Код доступа</label>' +
+              '<input id="admin-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off" placeholder="••••" aria-describedby="admin-pin-err">' +
+              '<p class="field-error" id="admin-pin-err" hidden></p>' +
+            '</div>' +
+            '<button type="submit" class="btn btn-cream btn-block">Войти</button>' +
+          '</form>' +
+        '</div>' +
+      '</div>';
+  }
+
+  var ADMIN_FILTERS = [
+    { id: 'active', label: 'Активные', match: function (o) { var s = orderStatus(o); return s === 'new' || s === 'preparing' || s === 'ready'; } },
+    { id: 'new', label: 'Новые', match: function (o) { return orderStatus(o) === 'new'; } },
+    { id: 'preparing', label: 'Готовятся', match: function (o) { return orderStatus(o) === 'preparing'; } },
+    { id: 'ready', label: 'Готовы', match: function (o) { return orderStatus(o) === 'ready'; } },
+    { id: 'all', label: 'Все', match: function () { return true; } }
+  ];
+  function adminCounts() {
+    var c = { active: 0, new: 0, preparing: 0, ready: 0, all: 0 };
+    state.orders.forEach(function (o) {
+      if (!o) return;
+      var s = orderStatus(o);
+      c.all += 1;
+      if (c[s] != null) c[s] += 1;
+      if (s === 'new' || s === 'preparing' || s === 'ready') c.active += 1;
+    });
+    return c;
+  }
+  function adminMatches(o, q) {
+    var query = String(q || '').trim().toLowerCase().replace(/ё/g, 'е');
+    if (!query) return true;
+    var code = orderCode(o).toLowerCase();
+    var compact = query.replace(/[\s-]/g, '');
+    var digits = String(o.num || '');
+    var name = String(o.name || '').toLowerCase().replace(/ё/g, 'е');
+    var phone = String(o.phone || '').replace(/[\s()+-]/g, '');
+    return code.indexOf(query) >= 0 ||
+      (!!compact && code.replace('-', '').indexOf(compact) >= 0) ||
+      (!!digits && (digits === compact || digits === compact.replace(/^0+/, ''))) ||
+      name.indexOf(query) >= 0 ||
+      (!!compact && phone.indexOf(compact) >= 0);
+  }
+  function adminFilteredOrders() {
+    var current = ADMIN_FILTERS[0];
+    ADMIN_FILTERS.forEach(function (f) { if (f.id === state.adminFilter) current = f; });
+    return state.orders.slice()
+      .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); })
+      .filter(function (o) { return o && current.match(o) && adminMatches(o, state.adminSearch); });
+  }
+  function adminActionButtonsHTML(o) {
+    var st = orderStatus(o);
+    var id = esc(o.id);
+    var out = '';
+    if (st === 'new') out += '<button type="button" class="admin-act admin-act--primary" data-action="admin-status" data-id="' + id + '" data-status="preparing">Взять в работу</button>';
+    else if (st === 'preparing') out += '<button type="button" class="admin-act admin-act--primary" data-action="admin-status" data-id="' + id + '" data-status="ready">Готов к выдаче</button>';
+    else if (st === 'ready') out += '<button type="button" class="admin-act admin-act--primary" data-action="admin-status" data-id="' + id + '" data-status="done">Выдан</button>';
+    else out += '<button type="button" class="admin-act" data-action="admin-status" data-id="' + id + '" data-status="preparing">Вернуть в работу</button>';
+    if (st === 'new' || st === 'preparing' || st === 'ready') {
+      out += '<button type="button" class="admin-act admin-act--danger" data-action="admin-status" data-id="' + id + '" data-status="canceled">Отменить</button>';
+    }
+    out += '<button type="button" class="admin-act admin-act--more" data-action="admin-status-sheet" data-id="' + id + '" aria-label="Все статусы заказа ' + esc(orderCode(o)) + '">' + icon('list') + '</button>';
+    return out;
+  }
+  function adminMsgHTML(o) {
+    var st = orderStatus(o);
+    var p = o.pickup || {};
+    var created = timeFmt.format(new Date(o.createdAt || Date.now()));
+    var items = (o.items || []).map(function (it) {
+      return '<div class="admin-item"><span>' + esc(it.name) + ' × ' + it.qty +
+        (it.opts ? '<small>' + esc(it.opts) + '</small>' : '') +
+        '</span><span>' + esc(money(it.sum)) + '</span></div>';
+    }).join('');
+    var contact = '';
+    if (o.name) contact += '<span class="admin-meta-item">' + icon('user') + esc(o.name) + '</span>';
+    if (o.phone) contact += '<a class="admin-meta-item admin-phone" href="tel:' + esc(String(o.phone).replace(/[^\d+]/g, '')) + '">' + icon('phone') + esc(o.phone) + '</a>';
+    var hist = '';
+    if (Array.isArray(o.history) && o.history.length > 1) {
+      var last = o.history[o.history.length - 1];
+      if (last && last.at) hist = '<div class="admin-history">Статус обновлён в ' + esc(timeFmt.format(new Date(last.at))) + '</div>';
+    }
+    return '' +
+      '<article class="admin-msg admin-msg--' + st + '" data-order-id="' + esc(o.id) + '">' +
+        '<div class="admin-msg-head">' +
+          '<span class="admin-avatar" aria-hidden="true">' + icon('cup') + '</span>' +
+          '<span class="admin-sender">Заказ <b>' + esc(orderCode(o)) + '</b></span>' +
+          '<span class="admin-msg-time">' + esc(created) + '</span>' +
+        '</div>' +
+        '<div class="admin-bubble">' +
+          '<div class="admin-bubble-top">' +
+            '<span class="admin-code">' + esc(orderCode(o)) + '</span>' +
+            '<span class="order-status order-status--' + st + '">' + esc(statusLabel(st, true)) + '</span>' +
+          '</div>' +
+          '<div class="admin-meta">' +
+            '<span class="admin-meta-item">' + icon('clock') + esc(p.label || '—') + '</span>' + contact +
+          '</div>' +
+          '<div class="admin-items">' + items + '</div>' +
+          '<div class="admin-total"><span>Итого</span><b>' + esc(money(o.total)) + '</b></div>' +
+          hist +
+        '</div>' +
+        '<div class="admin-actions">' + adminActionButtonsHTML(o) + '</div>' +
+      '</article>';
+  }
+  function adminFeedHTML(list) {
+    if (!list.length) {
+      var q = String(state.adminSearch || '').trim();
+      var title = q ? 'Ничего не найдено' : 'Заказов нет';
+      var text = q
+        ? 'По запросу «' + esc(q) + '» заказов нет. Попробуйте номер без буквы или имя гостя.'
+        : (state.adminFilter === 'all' ? 'Как только гость оформит заказ, он появится здесь.' : 'В этом разделе пока пусто. Новые заказы появятся здесь сразу.');
+      return '<div class="admin-empty">' +
+        '<div class="empty-icon">' + icon('chat') + '</div>' +
+        '<p class="admin-empty-title">' + title + '</p>' +
+        '<p class="empty-text">' + text + '</p>' +
+      '</div>';
+    }
+    var todayKey = dayKey(new Date());
+    var dayLabel = '';
+    return list.map(function (o) {
+      var k = dayKey(new Date(o.createdAt || Date.now()));
+      var sep = '';
+      if (k !== dayLabel) {
+        dayLabel = k;
+        sep = '<div class="admin-day"><span>' + (k === todayKey ? 'Сегодня' : esc(dateFmt.format(new Date(o.createdAt || Date.now())))) + '</span></div>';
+      }
+      return sep + adminMsgHTML(o);
+    }).join('');
+  }
+  function adminKeysHTML() {
+    var c = adminCounts();
+    var keys = ADMIN_FILTERS.map(function (f) {
+      var active = state.adminFilter === f.id;
+      return '<button type="button" class="admin-key' + (active ? ' is-active' : '') + '" data-action="admin-filter" data-filter="' + f.id + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+        esc(f.label) + (c[f.id] ? '<span class="admin-key-count">' + c[f.id] + '</span>' : '') +
+      '</button>';
+    }).join('');
+    return '<div class="admin-keys-row">' + keys + '</div>' +
+      '<button type="button" class="admin-key admin-key--refresh" data-action="admin-refresh" aria-label="Обновить список заказов">' + icon('refresh') + '</button>';
+  }
+  function adminSummaryHTML() {
+    var today = dayKey(new Date());
+    var active = 0, ready = 0, todaySum = 0;
+    state.orders.forEach(function (o) {
+      if (!o) return;
+      var s = orderStatus(o);
+      if (s === 'new' || s === 'preparing' || s === 'ready') active += 1;
+      if (s === 'ready') ready += 1;
+      if (s !== 'canceled' && dayKey(new Date(o.createdAt || 0)) === today) todaySum += Number(o.total) || 0;
+    });
+    return '<div class="admin-summary">' +
+      '<span><b>' + active + '</b> ' + plural(active, 'активный', 'активных', 'активных') + '</span>' +
+      '<span><b>' + ready + '</b> ' + plural(ready, 'готов', 'готовы', 'готовы') + '</span>' +
+      '<span>за сегодня <b>' + esc(money(todaySum)) + '</b></span>' +
+    '</div>';
+  }
+  function refreshAdminFeed() {
+    var feed = document.getElementById('admin-feed');
+    if (feed) feed.innerHTML = adminFeedHTML(adminFilteredOrders());
+    var keys = document.getElementById('admin-keys');
+    if (keys) keys.innerHTML = adminKeysHTML();
+  }
+  function adminHTML() {
+    if (!state.adminAuthed) return adminLoginHTML();
+    var right = '<button type="button" class="icon-btn" data-action="admin-logout" aria-label="Выйти из панели кассира">' + icon('lock') + '</button>';
+    return '' +
+      '<div class="screen screen--admin">' +
+        topbar({ title: 'Панель кассира', left: true, fallback: '#/profile', right: right }) +
+        '<div class="admin-body">' +
+          '<div class="admin-tools">' +
+            '<div class="admin-tabs">' +
+              '<span class="admin-tab is-current">Заказы</span>' +
+              '<a class="admin-tab" href="#/admin-surveys">' + icon('list') + 'Анкеты гостей' + (state.surveys.length ? '<span class="admin-tab-count">' + state.surveys.length + '</span>' : '') + '</a>' +
+            '</div>' +
+            '<div class="searchbar admin-search" role="search">' + icon('search') +
+              '<input id="admin-search" type="search" value="' + esc(state.adminSearch) + '" placeholder="Номер заказа или имя гостя…" aria-label="Поиск по заказам" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
+              '<button type="button" class="search-clear" data-action="admin-clear-search" aria-label="Очистить поиск"' + (state.adminSearch ? '' : ' hidden') + '>' + icon('close') + '</button>' +
+            '</div>' +
+            adminSummaryHTML() +
+          '</div>' +
+          '<div class="admin-feed" id="admin-feed" aria-live="polite">' + adminFeedHTML(adminFilteredOrders()) + '</div>' +
+        '</div>' +
+        '<div class="admin-keyboard" id="admin-keys">' + adminKeysHTML() + '</div>' +
+      '</div>';
+  }
+  function surveyResponsesHTML() {
+    if (!state.adminAuthed) return adminLoginHTML();
+    var list = state.surveys.slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    var body;
+    if (!list.length) {
+      body = '<div class="admin-empty">' +
+        '<div class="empty-icon">' + icon('list') + '</div>' +
+        '<p class="admin-empty-title">Ответов пока нет</p>' +
+        '<p class="empty-text">Когда гости пройдут опрос «Помогите нам стать лучше», их ответы появятся здесь.</p>' +
+      '</div>';
+    } else {
+      body = '<div class="resp-list">' + list.map(function (s, idx) {
+        function row(label, val, other) {
+          if (val == null || val === '' || (Array.isArray(val) && !val.length)) return '';
+          var parts = Array.isArray(val) ? val.slice() : [String(val)];
+          if (other) {
+            var oi = parts.indexOf('Другое');
+            if (oi >= 0) parts[oi] = 'Другое: ' + other;
+            else parts.push('Другое: ' + other);
+          }
+          return '<div class="resp-row"><dt>' + esc(label) + '</dt><dd>' + esc(parts.join(', ')) + '</dd></div>';
+        }
+        var rows = '' +
+          row('1. Как часто вы посещаете наше кафе?', s.q1) +
+          row('2. Кто готовит самые вкусные напитки?', s.q2) +
+          row('3. Кто лучше всего обслуживает гостей?', s.q3) +
+          row('4. Не нравилось качество напитка?', s.q4) +
+          row('5. С кем из бариста это происходило?', s.q5) +
+          row('6. Не нравилось обслуживание?', s.q6) +
+          row('7. Что именно не понравилось?', s.q7, s.q7_other) +
+          row('8. К кому предпочитаете не обращаться?', s.q8) +
+          row('9. Что стоит улучшить?', s.q9);
+        return '<details class="resp-card"' + (idx === 0 ? ' open' : '') + '>' +
+          '<summary class="resp-sum">' +
+            '<span class="resp-num">#' + (list.length - idx) + '</span>' +
+            '<span class="resp-who"><span class="resp-date">' + esc(formatOrderDate(s.createdAt || 0)) + '</span>' +
+            '<span class="resp-preview">' + esc(s.q1 || 'Анкета') + '</span></span>' +
+            '<span class="resp-arrow" aria-hidden="true">' + icon('back') + '</span>' +
+          '</summary>' +
+          '<dl class="resp-rows">' + rows + '</dl>' +
+        '</details>';
+      }).join('') + '</div>';
+    }
+    return '' +
+      '<div class="screen screen--responses decor">' +
+        topbar({ title: 'Анкеты гостей', left: true, fallback: '#/admin' }) +
+        '<div class="responses-body">' +
+          (list.length ? '<p class="orders-hint">Ответов: ' + list.length + '. Нажмите на анкету, чтобы раскрыть все ответы.</p>' : '') +
+          body +
+        '</div>' +
+      '</div>';
+  }
+
+  function setOrderStatus(id, status) {
+    reloadOrders();
+    var order = findOrder(id);
+    if (!order || !STATUS[status] || orderStatus(order) === status) return;
+    var at = Date.now();
+    order.status = status;
+    order.updatedAt = at;
+    if (!Array.isArray(order.history)) order.history = [];
+    order.history.push({ status: status, at: at });
+    saveJSON(LS.orders, state.orders);
+    apiPost('status', { id: order.id, status: status, updatedAt: at });
+    haptic('medium');
+    var st = view.scrollTop;
+    render();
+    view.scrollTop = st;
+    toast('Заказ ' + orderCode(order) + ' — ' + statusLabel(status, true).toLowerCase());
+  }
+  function openAdminStatusSheet(orderId) {
+    reloadOrders();
+    var o = findOrder(orderId);
+    if (!o) return;
+    var cur = orderStatus(o);
+    var rows = STATUS_ORDER.map(function (st) {
+      var active = st === cur;
+      return '<button type="button" class="status-option' + (active ? ' is-active' : '') + '" data-action="admin-set-status" data-id="' + esc(o.id) + '" data-status="' + st + '">' +
+        '<span class="order-status order-status--' + st + '">' + esc(statusLabel(st, true)) + '</span>' +
+        (active ? '<span class="status-option-mark">' + icon('check') + '</span>' : '') +
+      '</button>';
+    }).join('');
+    openSheet(
+      sheetHeader('Заказ ' + orderCode(o), 'Выберите новый статус заказа') +
+      '<div class="status-options">' + rows + '</div>' +
+      '<div class="sheet-actions"><button type="button" class="btn btn-ghost btn-block" data-close-sheet>Закрыть</button></div>'
+    );
   }
 
   function contactsHTML() {
@@ -768,6 +1438,7 @@
         '</div>' +
         '<div class="profile-foot">' +
           '<button type="button" class="btn btn-cream btn-block" data-action="sheet-logout">Выйти</button>' +
+          '<a class="profile-staff" href="#/admin">' + icon('lock') + 'Панель кассира</a>' +
         '</div>' +
       '</div>';
   }
@@ -784,20 +1455,27 @@
           '<a class="btn btn-cream" href="#/menu">В меню</a>' +
         '</div>';
     } else {
-      body = '<div class="orders-body">' + list.map(function (o) {
+      body = '<div class="orders-body">' +
+        '<p class="orders-hint">Покажите номер заказа на кассе — по нему мы быстро найдём ваш заказ.</p>' +
+        list.map(function (o) {
+        var st = orderStatus(o);
         var lines = (o.items || []).map(function (it) {
           return '<div class="order-line"><span>' + esc(it.name) + ' × ' + it.qty +
             (it.opts ? '<small class="line-opts">' + esc(it.opts) + '</small>' : '') +
             '</span><span>' + esc(money(it.sum)) + '</span></div>';
         }).join('');
+        var readyNote = st === 'ready'
+          ? '<div class="order-ready">Заказ готов — покажите номер на кассе</div>'
+          : (st === 'canceled' ? '' : '');
         return '' +
-          '<article class="order-card">' +
+          '<article class="order-card order-card--' + st + '">' +
             '<div class="order-head">' +
-              '<span class="order-num">Заказ №' + esc(o.num) + '</span>' +
-              '<span class="order-status">Оформлен</span>' +
+              '<span class="order-num">Заказ <span class="order-code">' + esc(orderCode(o)) + '</span></span>' +
+              '<span class="order-status order-status--' + st + '">' + esc(statusLabel(st, false)) + '</span>' +
             '</div>' +
             '<div class="order-date">' + esc(formatOrderDate(o.createdAt)) + '</div>' +
             (o.pickup && o.pickup.label ? '<div class="order-pickup">Самовывоз · ' + esc(o.pickup.label) + '</div>' : '') +
+            readyNote +
             '<div class="order-lines">' + lines + '</div>' +
             '<div class="order-total"><span>Итого</span><span>' + esc(money(o.total)) + '</span></div>' +
           '</article>';
@@ -867,6 +1545,18 @@
         break;
       case 'orders':
         html = ordersHTML(); title = 'Мои заказы — ' + CFG.name;
+        break;
+      case 'reviews':
+        html = reviewsHTML(); title = 'Отзывы — ' + CFG.name;
+        break;
+      case 'survey':
+        html = surveyHTML(); title = 'Помогите нам стать лучше — ' + CFG.name;
+        break;
+      case 'admin':
+        html = adminHTML(); title = 'Панель кассира — ' + CFG.name;
+        break;
+      case 'admin-surveys':
+        html = surveyResponsesHTML(); title = 'Анкеты гостей — ' + CFG.name;
         break;
       default:
         html = homeHTML(); title = CFG.name + ' — уютная кофейня';
@@ -981,6 +1671,7 @@
       sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address) + '<br>Забрать: ' + esc(pickupOrderInfo().sheet)) +
       '<div class="sheet-lines">' + lines + '</div>' +
       '<div class="sheet-total"><span>Итого</span><strong>' + esc(money(t.total)) + '</strong></div>' +
+      '<p class="sheet-note sheet-note--code">После оформления вы получите номер заказа — покажите его на кассе.</p>' +
       '<form id="checkout-form" novalidate>' +
         '<div class="field">' +
           '<label for="co-name">Имя <span>необязательно</span></label>' +
@@ -997,9 +1688,170 @@
     );
   }
 
+  function submitAdminLogin(form) {
+    var input = form.elements.pin;
+    var err = document.getElementById('admin-pin-err');
+    var val = String(input.value || '').trim();
+    err.hidden = true;
+    input.setAttribute('aria-invalid', 'false');
+    if (!CFG.adminPin || val === String(CFG.adminPin)) {
+      state.adminAuthed = true;
+      try { sessionStorage.setItem('cafe_admin_ok', '1'); } catch (e) {}
+      haptic('medium');
+      render();
+      view.scrollTop = 0;
+      return;
+    }
+    err.textContent = val ? 'Неверный код доступа. Попробуйте ещё раз.' : 'Введите код доступа.';
+    err.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    input.value = '';
+    input.focus();
+    haptic('light');
+  }
+
+  function submitReview(form) {
+    var ratingEl = form.querySelector('input[name="rating"]:checked');
+    var textEl = form.elements.text;
+    var authorEl = form.elements.author;
+    var rateErr = document.getElementById('review-rating-err');
+    var textErr = document.getElementById('review-text-err');
+    rateErr.hidden = true;
+    textErr.hidden = true;
+    textEl.removeAttribute('aria-invalid');
+    var ok = true;
+    if (!ratingEl) {
+      rateErr.textContent = 'Поставьте оценку от 1 до 5 звёзд.';
+      rateErr.hidden = false;
+      ok = false;
+    }
+    var text = (textEl.value || '').trim();
+    if (text.length < 5) {
+      textErr.textContent = text ? 'Напишите чуть подробнее — хотя бы 5 символов.' : 'Напишите несколько слов о кофейне.';
+      textErr.hidden = false;
+      textEl.setAttribute('aria-invalid', 'true');
+      ok = false;
+    }
+    if (!ok) {
+      if (!ratingEl) {
+        var firstStar = form.querySelector('input[name="rating"]');
+        if (firstStar) firstStar.focus();
+      } else {
+        textEl.focus();
+      }
+      haptic('light');
+      return;
+    }
+    var author = ((authorEl && authorEl.value) || '').trim().slice(0, 40) || 'Гость';
+    var review = {
+      id: 'r' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
+      author: author,
+      rating: Number(ratingEl.value) || 5,
+      text: text.slice(0, 600),
+      createdAt: Date.now()
+    };
+    state.reviews.unshift(review);
+    state.lastReviewId = review.id;
+    persistReviews();
+    postWebhook(CFG.reviewsWebhookUrl, review);
+    apiPost('review', { review: review });
+    haptic('medium');
+    render();
+    view.scrollTop = 0;
+    view.focus({ preventScroll: true });
+    toast('Спасибо за отзыв!');
+  }
+
+  function setSurveyErr(form, qid, msg) {
+    var el = form.querySelector('.survey-err[data-err-for="' + qid + '"]');
+    if (el) {
+      el.textContent = msg || '';
+      el.hidden = !msg;
+    }
+    var node = form.querySelector('[data-q="' + qid + '"]');
+    if (node) node.classList.toggle('has-error', !!msg);
+  }
+
+  function surveyLabel(map, key) {
+    return map[key] || key || '';
+  }
+
+  function submitSurvey(form) {
+    var q1 = form.querySelector('input[name="q1"]:checked');
+    var q4 = form.querySelector('input[name="q4"]:checked');
+    var q6 = form.querySelector('input[name="q6"]:checked');
+    var q5Node = form.querySelector('[data-q="q5"]');
+    var q7Node = form.querySelector('[data-q="q7"]');
+    var show5 = !!(q4 && q4.value !== 'no');
+    var show7 = !!(q6 && q6.value !== 'no');
+    var q7Checked = Array.prototype.slice.call(form.querySelectorAll('input[name="q7"]:checked'));
+    var invalid = null;
+
+    ['q1', 'q4', 'q6', 'q7'].forEach(function (qid) { setSurveyErr(form, qid, ''); });
+
+    if (!q1) { setSurveyErr(form, 'q1', 'Выберите один из вариантов.'); invalid = invalid || 'q1'; }
+    if (!q4) { setSurveyErr(form, 'q4', 'Выберите один из вариантов.'); invalid = invalid || 'q4'; }
+    if (!q6) { setSurveyErr(form, 'q6', 'Выберите один из вариантов.'); invalid = invalid || 'q6'; }
+    if (show7 && !q7Checked.length) { setSurveyErr(form, 'q7', 'Выберите хотя бы один вариант.'); invalid = invalid || 'q7'; }
+
+    if (invalid) {
+      var firstNode = form.querySelector('[data-q="' + invalid + '"]');
+      if (firstNode) {
+        try { firstNode.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (e) {}
+        var firstInput = firstNode.querySelector('input');
+        if (firstInput) firstInput.focus({ preventScroll: true });
+      }
+      haptic('light');
+      return;
+    }
+
+    var q1Map = { daily: 'Каждый день', weekly: 'Несколько раз в неделю', monthly: 'Несколько раз в месяц', rarely: 'Редко' };
+    var ynMap = { no: 'Нет, всегда доволен(а)', sometimes: 'Иногда', often: 'Часто' };
+    var q7Map = {
+      rudeness: 'Недоброжелательность или грубость',
+      attention: 'Отсутствие внимания к гостю',
+      slow: 'Медленное обслуживание',
+      order: 'Невнимательность при принятии заказа',
+      other: 'Другое'
+    };
+    var q7Labels = q7Checked.map(function (i) { return surveyLabel(q7Map, i.value); });
+    var otherText = ((form.elements.q7_other && form.elements.q7_other.value) || '').trim().slice(0, 200);
+
+    var survey = {
+      id: 's' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
+      createdAt: Date.now(),
+      q1: surveyLabel(q1Map, q1.value),
+      q2: ((form.elements.q2 && form.elements.q2.value) || '').trim().slice(0, 200),
+      q3: ((form.elements.q3 && form.elements.q3.value) || '').trim().slice(0, 200),
+      q4: surveyLabel(ynMap, q4.value),
+      q5: show5 ? ((form.elements.q5 && form.elements.q5.value) || '').trim().slice(0, 200) : '',
+      q6: surveyLabel(ynMap, q6.value),
+      q7: show7 ? q7Labels : [],
+      q7_other: show7 && q7Checked.some(function (i) { return i.value === 'other'; }) ? otherText : '',
+      q8: ((form.elements.q8 && form.elements.q8.value) || '').trim().slice(0, 500),
+      q9: ((form.elements.q9 && form.elements.q9.value) || '').trim().slice(0, 1000)
+    };
+
+    state.surveys.push(survey);
+    if (state.surveys.length > 200) state.surveys = state.surveys.slice(-200);
+    saveJSON(LS.surveys, state.surveys);
+    postWebhook(CFG.surveyWebhookUrl, survey);
+    apiPost('survey', { survey: survey });
+    state.surveySent = true;
+    haptic('medium');
+    render();
+    view.scrollTop = 0;
+    view.focus({ preventScroll: true });
+    toast('Спасибо за ответы!');
+  }
+
   function onSubmit(e) {
     var form = e.target;
-    if (!form || form.id !== 'checkout-form') return;
+    if (!form) return;
+    if (form.id === 'admin-login-form') { e.preventDefault(); submitAdminLogin(form); return; }
+    if (form.id === 'review-form') { e.preventDefault(); submitReview(form); return; }
+    if (form.id === 'survey-form') { e.preventDefault(); submitSurvey(form); return; }
+    if (form.id !== 'checkout-form') return;
     e.preventDefault();
     var nameEl = form.elements.name;
     var phoneEl = form.elements.phone;
@@ -1021,23 +1873,26 @@
     var t = totals();
     if (!t.lines.length) { closeSheet(); render(); return; }
 
-    var seq = (parseInt(localStorage.getItem(LS.seq) || '0', 10) || 0) + 1;
-    try { localStorage.setItem(LS.seq, String(seq)); } catch (err) {}
+    var now = Date.now();
+    var seq = nextOrderSeq(now);
 
     var order = {
-      id: 'o' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
+      id: 'o' + now.toString(36) + Math.floor(100 + Math.random() * 900),
       num: seq,
-      createdAt: Date.now(),
+      code: orderCodeFor(seq, now),
+      createdAt: now,
+      updatedAt: now,
       name: (nameEl.value || '').trim().slice(0, 60),
       phone: phone.slice(0, 20),
       items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, opts: l.label, qty: l.qty, price: l.price, sum: l.sum }; }),
       total: t.total,
       pickup: pickupOrderInfo(),
-      status: 'new'
+      status: 'new',
+      history: [{ status: 'new', at: now }]
     };
 
     state.orders.unshift(order);
-    if (state.orders.length > 30) state.orders = state.orders.slice(0, 30);
+    if (state.orders.length > 60) state.orders = state.orders.slice(0, 60);
     saveJSON(LS.orders, state.orders);
     clearCart();
     state.pickup = { mode: 'asap', slot: '' };
@@ -1045,15 +1900,8 @@
     render();
     haptic('medium');
 
-    if (CFG.orderWebhookUrl) {
-      try {
-        fetch(CFG.orderWebhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(order)
-        }).catch(function () {});
-      } catch (err) {}
-    }
+    postWebhook(CFG.orderWebhookUrl, order);
+    apiPost('create', { order: order });
 
     openSuccess(order);
   }
@@ -1066,8 +1914,10 @@
     openSheet(
       '<div class="success">' +
         '<div class="success-ico">' + icon('check') + '</div>' +
-        '<h2 id="sheet-title" class="sheet-title">Заказ №' + esc(order.num) + ' оформлен</h2>' +
-        '<p class="sheet-sub">' + esc(when) + 'Покажите номер на кассе. Сумма к оплате: ' + esc(money(order.total)) + '.</p>' +
+        '<h2 id="sheet-title" class="sheet-title">Заказ оформлен</h2>' +
+        '<div class="success-code" aria-label="Номер заказа ' + esc(orderCode(order)) + '">' + esc(orderCode(order)) + '</div>' +
+        '<p class="success-code-label">Номер заказа · покажите его на кассе</p>' +
+        '<p class="sheet-sub">' + esc(when) + 'Сумма к оплате: ' + esc(money(order.total)) + '.</p>' +
         '<div class="sheet-actions">' +
           '<button type="button" class="btn btn-cream btn-block" data-action="success-orders" data-autofocus>Мои заказы</button>' +
           '<button type="button" class="sheet-cancel" data-action="success-menu">Вернуться в меню</button>' +
@@ -1415,13 +2265,102 @@
         haptic('light');
         break;
       }
+      case 'scroll-review-form': {
+        var rCard = document.getElementById('review-form-card');
+        if (!rCard) return;
+        try {
+          rCard.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        } catch (err2) { rCard.scrollIntoView(); }
+        var firstStar = document.getElementById('star-5');
+        if (firstStar) firstStar.focus({ preventScroll: true });
+        break;
+      }
+      case 'admin-status': {
+        var aId = el.getAttribute('data-id');
+        var aSt = el.getAttribute('data-status');
+        if (aId && aSt) setOrderStatus(aId, aSt);
+        break;
+      }
+      case 'admin-set-status': {
+        var aId2 = el.getAttribute('data-id');
+        var aSt2 = el.getAttribute('data-status');
+        if (aId2 && aSt2) {
+          closeSheet();
+          setOrderStatus(aId2, aSt2);
+        }
+        break;
+      }
+      case 'admin-status-sheet': {
+        var aId3 = el.getAttribute('data-id');
+        if (aId3) openAdminStatusSheet(aId3);
+        break;
+      }
+      case 'admin-filter': {
+        var af = el.getAttribute('data-filter');
+        if (!af) return;
+        state.adminFilter = af;
+        haptic('light');
+        render();
+        view.scrollTop = 0;
+        break;
+      }
+      case 'admin-clear-search': {
+        state.adminSearch = '';
+        render();
+        var adminSearchEl = document.getElementById('admin-search');
+        if (adminSearchEl) adminSearchEl.focus();
+        break;
+      }
+      case 'admin-refresh': {
+        reloadOrders();
+        loadOrdersFromApi();
+        var arSt = view.scrollTop;
+        render();
+        view.scrollTop = arSt;
+        haptic('light');
+        toast('Список заказов обновлён');
+        break;
+      }
+      case 'admin-logout': {
+        state.adminAuthed = false;
+        state.adminFilter = 'active';
+        state.adminSearch = '';
+        try { sessionStorage.removeItem('cafe_admin_ok'); } catch (err3) {}
+        render();
+        view.scrollTop = 0;
+        toast('Вы вышли из панели кассира');
+        break;
+      }
       default:
         break;
     }
   }
 
+  function syncSurveyFollow() {
+    var form = document.getElementById('survey-form');
+    if (!form) return;
+    var q4 = form.querySelector('input[name="q4"]:checked');
+    var q6 = form.querySelector('input[name="q6"]:checked');
+    var show5 = !!(q4 && q4.value !== 'no');
+    var show7 = !!(q6 && q6.value !== 'no');
+    var q5 = form.querySelector('[data-q="q5"]');
+    var q7 = form.querySelector('[data-q="q7"]');
+    if (q5) q5.hidden = !show5;
+    if (q7) q7.hidden = !show7;
+    var other = form.querySelector('input[name="q7"][value="other"]');
+    var wrap = document.getElementById('q7-other-wrap');
+    if (wrap) wrap.hidden = !(show7 && other && other.checked);
+    if (!show5) setSurveyErr(form, 'q5', '');
+    if (!show7) setSurveyErr(form, 'q7', '');
+  }
+
   function onDocumentChange(e) {
     var t = e.target;
+    if (t && t.closest && t.closest('#survey-form')) {
+      if (t.name) setSurveyErr(t.form, t.name, '');
+      syncSurveyFollow();
+      return;
+    }
     if (!t || t.tagName !== 'INPUT' || t.type !== 'radio' || t.name.indexOf('opt-') !== 0) return;
     if (state.route.name !== 'item') return;
     var item = CAFE.getItem(state.route.params.id);
@@ -1439,6 +2378,13 @@
   }
 
   function onDocumentInput(e) {
+    if (e.target && e.target.id === 'admin-search') {
+      state.adminSearch = e.target.value;
+      var adminClr = view.querySelector('.admin-search .search-clear');
+      if (adminClr) adminClr.hidden = !e.target.value;
+      refreshAdminFeed();
+      return;
+    }
     if (e.target && e.target.id === 'menu-search') {
       var val = e.target.value;
       state.route.params.q = val;
@@ -1481,11 +2427,35 @@
     state.route = parseRoute();
     state.searchOpen = state.route.name === 'menu' && !!String(state.route.params.q || '').trim();
     state.pdpId = null;
+    state.surveySent = false;
+    state.lastReviewId = null;
+    reloadOrders();
     render({ animate: true });
     view.scrollTop = 0;
     view.focus({ preventScroll: true });
     state.renderedHash = location.hash;
+    if (state.route.name === 'orders' || state.route.name === 'admin' || state.route.name === 'admin-surveys' || state.route.name === 'reviews') loadOrdersFromApi();
   }
+
+  /* ---------- синхронизация между вкладками одного браузера ---------- */
+  window.addEventListener('storage', function (e) {
+    if (!e || !e.key) return;
+    if (e.key === LS.orders) {
+      reloadOrders();
+      if (state.route.name === 'admin' || state.route.name === 'orders') {
+        var st = view.scrollTop;
+        render();
+        view.scrollTop = st;
+      }
+    } else if (e.key === LS.reviews) {
+      reloadReviews();
+      if (state.route.name === 'reviews') {
+        var st2 = view.scrollTop;
+        render();
+        view.scrollTop = st2;
+      }
+    }
+  });
 
   /* ---------- старт ---------- */
   document.addEventListener('click', onDocumentClick);

@@ -1,4 +1,6 @@
 .qa/
 .qa2/
+.qa3/
 node_modules/
 vk-hosting-config.json
+build.zip
