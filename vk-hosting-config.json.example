@@ -1,5 +1,5 @@
 {
-  "static_path": ".",
+  "static_path": "dist",
   "app_id": "ВАШ_APP_ID",
   "endpoints": {
     "mobile": "index.html",

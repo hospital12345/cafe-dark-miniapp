@@ -2465,6 +2465,127 @@ a.admin-tab:hover { color: var(--text); border-color: var(--line-strong); }
 .resp-row dt { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 .resp-row dd { margin: 4px 0 0; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; white-space: pre-line; }
 
+/* ---------- Кнопка «Перейти в корзину» на карточке товара ---------- */
+.pdp-cart-btn { margin-top: 10px; height: 50px; font-size: 14.5px; }
+.pdp-cart-btn svg { width: 18px; height: 18px; }
+
+/* ---------- Опрос: заголовок вопроса без fieldset/legend (фикс переноса в WebKit) ---------- */
+.survey-q-title { width: 100%; min-width: 0; }
+.survey-q-text { min-width: 0; flex: 1 1 auto; overflow-wrap: break-word; word-break: normal; }
+.survey-api-err { margin-top: 4px; }
+
+/* ---------- Отзывы на Яндекс Картах ---------- */
+.yandex-reviews {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 24px;
+  background: var(--card-bg);
+  border: 1px solid rgba(242, 226, 202, 0.12);
+  box-shadow: var(--shadow-card);
+}
+.yandex-reviews-head { display: flex; align-items: center; gap: 12px; }
+.yandex-reviews-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #3b3227 0%, #1d1813 100%);
+  border: 1px solid rgba(244, 228, 204, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 225, 0.14), 0 8px 16px rgba(0, 0, 0, 0.36);
+  color: var(--cream-hi);
+}
+.yandex-reviews-ico svg { width: 20px; height: 20px; }
+.yandex-reviews-text { min-width: 0; }
+.yandex-reviews .section-title { font-size: 24px; }
+.yandex-reviews-sub { margin-top: 3px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.yandex-widget-wrap {
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(242, 226, 202, 0.14);
+  background: #f5f1ea;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 10px 22px rgba(0, 0, 0, 0.3);
+}
+.yandex-widget { display: block; width: 100%; height: 320px; border: 0; background: #f5f1ea; }
+.yandex-reviews-link { height: 46px; font-size: 14px; }
+
+/* ---------- Статистика по опросу ---------- */
+.stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 10px 12px;
+  border-radius: 18px;
+  background: var(--card-bg);
+  border: 1px solid rgba(242, 226, 202, 0.11);
+  box-shadow: var(--shadow-card);
+}
+.stat-tile-val {
+  font-family: var(--sans);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--cream-hi);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.stat-tile-label { font-size: 11.5px; line-height: 1.3; color: var(--muted); }
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 15px 14px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #28231c 0%, #1f1b15 62%, #1a1612 100%);
+  border: 1px solid rgba(242, 226, 202, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 243, 224, 0.07), 0 10px 24px rgba(0, 0, 0, 0.34);
+}
+.stat-title { font-family: var(--sans); font-size: 14.5px; font-weight: 600; line-height: 1.35; color: var(--text); }
+.stat-rows { display: flex; flex-direction: column; gap: 10px; }
+.stat-row { display: flex; flex-direction: column; gap: 5px; }
+.stat-row-head { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text-soft); }
+.stat-row-head span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.stat-row-val { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(242, 226, 202, 0.08);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.stat-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cream-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 10px rgba(228, 212, 188, 0.25);
+}
+.stat-names { display: flex; flex-direction: column; gap: 9px; }
+.stat-name-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 26px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--text-soft);
+}
+.stat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stat-name-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(242, 226, 202, 0.08);
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+.stat-name-bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #b89d82, #e4d4bc); }
+.stat-name-count { text-align: right; font-weight: 600; color: var(--cream-hi); font-variant-numeric: tabular-nums; }
+.stat-empty { font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+.stats-note { font-size: 12.5px; line-height: 1.5; color: var(--muted); padding: 2px 4px 0; text-wrap: pretty; }
+
 /* ---------- Адаптив ---------- */
 @media (max-width: 360px) {
   :root { --pad: 16px; }

@@ -7,6 +7,11 @@
   <meta name="color-scheme" content="dark">
   <meta name="format-detection" content="telephone=no">
   <meta name="description" content="Кофе и десерты — уютная кофейня рядом с вами. Меню, заказ, отзывы и обратная связь в мини-приложении ВКонтакте.">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <!-- CSP: скрипты и стили только свои (инлайн-стили нужны для анимаций),
+       сеть — свой API на workers.dev (если домен другой — добавьте его в connect-src),
+       фреймы — только Яндекс Карты. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.workers.dev; frame-src https://yandex.ru https://*.yandex.ru; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>Кофе и десерты</title>
   <link rel="icon" href="assets/img/logo.png">
   <link rel="preload" href="assets/fonts/cormorant-cyr.woff2" as="font" type="font/woff2" crossorigin>

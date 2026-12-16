@@ -49,15 +49,29 @@
     surveys: loadJSON(LS.surveys, []),
     surveySent: false,
     adminAuthed: false,
+    adminToken: '',
+    adminOrders: [],
+    adminSurveys: [],
     adminFilter: 'active',
-    adminSearch: ''
+    adminSearch: '',
+    reviewSending: false,
+    surveySending: false,
+    checkoutSending: false
   };
 
-  try { state.adminAuthed = sessionStorage.getItem('cafe_admin_ok') === '1'; } catch (e) { state.adminAuthed = false; }
+  try {
+    state.adminToken = sessionStorage.getItem('cafe_admin_token') || '';
+    if (CFG.ordersApiUrl) state.adminAuthed = !!state.adminToken;
+    else state.adminAuthed = sessionStorage.getItem('cafe_admin_ok') === '1' && !!CFG.adminPinHash;
+  } catch (e) {
+    state.adminAuthed = false;
+    state.adminToken = '';
+  }
 
   if (!Array.isArray(state.cart)) state.cart = [];
   if (!Array.isArray(state.orders)) state.orders = [];
   if (!Array.isArray(state.surveys)) state.surveys = [];
+  state.surveys = state.surveys.map(sanitizeSurvey).filter(Boolean);
   state.reviews = buildReviews(loadJSON(LS.reviews, []));
   normalizeStoredCart();
   try { localStorage.removeItem('cafe_dark_fav_v1'); } catch (e) {}
@@ -84,9 +98,134 @@
     if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return few;
     return many;
   }
+  function toValidDate(ts) {
+    var d = new Date(ts == null ? Date.now() : ts);
+    return isNaN(d.getTime()) ? null : d;
+  }
   function formatOrderDate(ts) {
-    var d = new Date(ts);
+    var d = toValidDate(ts);
+    if (!d) return '—';
     return dateFmt.format(d) + ', ' + timeFmt.format(d);
+  }
+  function formatTime(ts) {
+    var d = toValidDate(ts == null ? Date.now() : ts);
+    return d ? timeFmt.format(d) : '—';
+  }
+  function formatDay(ts) {
+    var d = toValidDate(ts);
+    return d ? dateFmt.format(d) : '—';
+  }
+  function sha256Hex(text) {
+    if (!window.crypto || !window.crypto.subtle) return Promise.reject(new Error('crypto_unavailable'));
+    var bytes = new TextEncoder().encode(String(text));
+    return window.crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) {
+        return ('0' + b.toString(16)).slice(-2);
+      }).join('');
+    });
+  }
+  function apiConfigured() {
+    return !!(CFG.ordersApiUrl && window.fetch);
+  }
+  function formatRetry(sec) {
+    var n = Math.max(1, parseInt(sec, 10) || 60);
+    if (n >= 60) return Math.ceil(n / 60) + ' мин';
+    return n + ' сек';
+  }
+  function apiUserMessage(err, fallback) {
+    var code = err && err.code;
+    if (code === 'rate_limited') return 'Слишком часто. Попробуйте снова через ' + formatRetry(err.retryAfter) + '.';
+    if (code === 'origin_not_allowed') return 'Запрос отклонён. Обновите страницу и попробуйте ещё раз.';
+    if (code === 'admin_not_configured') return 'Вход в панель на сервере не настроен (ADMIN_PIN / SESSION_SECRET).';
+    if (code === 'invalid_pin') return 'Неверный код доступа. Попробуйте ещё раз.';
+    if (code === 'name_required') return 'Укажите имя — минимум 2 символа.';
+    if (code === 'phone_invalid') return 'Проверьте номер телефона: нужно 10–15 цифр.';
+    if (code === 'bad_items' || code === 'bad_order') return 'Не удалось проверить состав заказа. Обновите корзину и попробуйте снова.';
+    if (!err || err.name === 'TypeError' || !err.status) return 'Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз.';
+    return fallback || 'Не удалось отправить данные. Попробуйте ещё раз.';
+  }
+  function sanitizeOrder(o) {
+    if (!o || typeof o !== 'object') return null;
+    var created = Number(o.createdAt);
+    if (!isFinite(created) || created <= 0) created = Date.now();
+    var updated = Number(o.updatedAt);
+    if (!isFinite(updated) || updated <= 0) updated = created;
+    var items = (Array.isArray(o.items) ? o.items : []).slice(0, 60).map(function (it) {
+      if (!it || typeof it !== 'object') return null;
+      var qty = parseInt(it.qty, 10);
+      if (!isFinite(qty) || qty < 1) qty = 1;
+      qty = Math.min(99, qty);
+      var sum = Number(it.sum);
+      if (!isFinite(sum)) sum = 0;
+      var price = Number(it.price);
+      if (!isFinite(price)) price = 0;
+      return {
+        id: String(it.id == null ? '' : it.id).slice(0, 60),
+        name: String(it.name == null ? 'Позиция' : it.name).slice(0, 120),
+        opts: String(it.opts == null ? '' : it.opts).slice(0, 240),
+        qty: qty, price: price, sum: sum
+      };
+    }).filter(Boolean);
+    var total = Number(o.total);
+    if (!isFinite(total)) total = items.reduce(function (s, it) { return s + it.sum; }, 0);
+    var ps = o.pickup && typeof o.pickup === 'object' ? o.pickup : {};
+    var rawStatus = STATUS[o.status] ? o.status : 'new';
+    var history = (Array.isArray(o.history) ? o.history : []).slice(-40).map(function (h) {
+      if (!h || typeof h !== 'object') return null;
+      var at = Number(h.at);
+      return { status: STATUS[h.status] ? h.status : 'new', at: isFinite(at) ? at : created };
+    }).filter(Boolean);
+    if (!history.length) history = [{ status: rawStatus, at: created }];
+    return {
+      id: String(o.id == null ? ('o' + created.toString(36)) : o.id).slice(0, 80),
+      num: parseInt(o.num, 10) || 0,
+      code: o.code ? String(o.code).slice(0, 20) : '',
+      createdAt: created,
+      updatedAt: updated,
+      name: String(o.name == null ? '' : o.name).slice(0, 60),
+      phone: String(o.phone == null ? '' : o.phone).slice(0, 25),
+      items: items,
+      total: total,
+      pickup: {
+        mode: ps.mode === 'slot' ? 'slot' : 'asap',
+        slot: String(ps.slot || '').slice(0, 5),
+        label: String(ps.label || '').slice(0, 120),
+        title: String(ps.title || '').slice(0, 140),
+        sheet: String(ps.sheet || '').slice(0, 120)
+      },
+      status: rawStatus,
+      history: history
+    };
+  }
+  function sanitizeReview(r) {
+    if (!r || typeof r !== 'object') return null;
+    var rating = Math.round(Number(r.rating) || 0);
+    if (!isFinite(rating)) rating = 5;
+    rating = Math.max(1, Math.min(5, rating));
+    var created = r.createdAt;
+    if (typeof created !== 'number' && typeof created !== 'string') created = Date.now();
+    return {
+      id: String(r.id == null ? '' : r.id).slice(0, 80) || ('r' + Date.now().toString(36)),
+      author: String(r.author == null ? 'Гость' : r.author).trim().slice(0, 40) || 'Гость',
+      rating: rating,
+      text: String(r.text == null ? '' : r.text).slice(0, 600),
+      createdAt: created
+    };
+  }
+  function sanitizeSurvey(s) {
+    if (!s || typeof s !== 'object') return null;
+    var created = Number(s.createdAt);
+    if (!isFinite(created) || created <= 0) created = Date.now();
+    function str(v, max) { return v == null ? '' : String(v).slice(0, max); }
+    var q7 = Array.isArray(s.q7) ? s.q7.slice(0, 8).map(function (v) { return str(v, 80); }) : [];
+    return {
+      id: String(s.id == null ? ('s' + created.toString(36)) : s.id).slice(0, 80),
+      createdAt: created,
+      q1: str(s.q1, 80), q2: str(s.q2, 200), q3: str(s.q3, 200),
+      q4: str(s.q4, 80), q5: str(s.q5, 200), q6: str(s.q6, 80),
+      q7: q7, q7_other: str(s.q7_other, 200),
+      q8: str(s.q8, 500), q9: str(s.q9, 1000)
+    };
   }
   function prefersReducedMotion() {
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -145,8 +284,8 @@
     return n;
   }
   function reloadOrders() {
-    state.orders = loadJSON(LS.orders, []);
-    if (!Array.isArray(state.orders)) state.orders = [];
+    var raw = loadJSON(LS.orders, []);
+    state.orders = Array.isArray(raw) ? raw.map(sanitizeOrder).filter(Boolean) : [];
     return state.orders;
   }
   function findOrder(id) {
@@ -163,52 +302,117 @@
       }).catch(function () {});
     } catch (e) {}
   }
-  function apiPost(action, payload) {
-    if (!CFG.ordersApiUrl) return;
-    postWebhook(CFG.ordersApiUrl, Object.assign({ action: action }, payload || {}));
+  /* Запрос к общему API. Возвращает Promise; ошибки — с полями code/status/retryAfter. */
+  function apiRequest(payload, opts) {
+    opts = opts || {};
+    if (!apiConfigured()) return Promise.reject(Object.assign(new Error('no_api'), { code: 'no_api' }));
+    var headers = { 'Content-Type': 'application/json' };
+    if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
+    return fetch(CFG.ordersApiUrl, {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(payload),
+      cache: 'no-store'
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok || data.ok === false) {
+          var err = new Error((data && data.error) || ('http_' + res.status));
+          err.code = (data && data.error) || ('http_' + res.status);
+          err.status = res.status;
+          err.retryAfter = (data && data.retryAfter) || Number(res.headers.get('Retry-After')) || 0;
+          throw err;
+        }
+        return data;
+      });
+    });
   }
-  function loadOrdersFromApi() {
-    if (!CFG.ordersApiUrl || !window.fetch) return;
+  function rerenderKeepScroll(routes) {
+    if (routes.indexOf(state.route.name) < 0) return;
+    var st = view.scrollTop;
+    render();
+    view.scrollTop = st;
+  }
+  function adminSessionExpired() {
+    state.adminToken = '';
+    state.adminAuthed = false;
     try {
-      fetch(CFG.ordersApiUrl, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      sessionStorage.removeItem('cafe_admin_token');
+      sessionStorage.removeItem('cafe_admin_ok');
+    } catch (e) {}
+    if (state.route.name === 'admin' || state.route.name === 'admin-stats' || state.route.name === 'admin-surveys') {
+      render();
+      view.scrollTop = 0;
+      toast('Сессия истекла — войдите заново');
+    }
+  }
+  function loadReviewsFromApi() {
+    if (!apiConfigured()) return;
+    var url = CFG.ordersApiUrl + (CFG.ordersApiUrl.indexOf('?') >= 0 ? '&' : '?') + 'resource=reviews';
+    try {
+      fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (data) {
-          if (!data) return;
-          var list = Array.isArray(data) ? data : (Array.isArray(data.orders) ? data.orders : null);
-          var touched = false;
-          if (list) {
-            var map = {};
-            state.orders.forEach(function (o) { if (o && o.id) map[o.id] = o; });
-            list.forEach(function (o) { if (o && o.id) map[o.id] = o; });
-            state.orders = Object.keys(map).map(function (k) { return map[k]; })
-              .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-            saveJSON(LS.orders, state.orders);
-            touched = true;
-          }
-          if (!Array.isArray(data) && Array.isArray(data.reviews)) {
-            mergeReviews(data.reviews);
-            touched = true;
-          }
-          if (!Array.isArray(data) && Array.isArray(data.surveys)) {
-            var sSeen = {};
-            state.surveys.forEach(function (s) { if (s && s.id) sSeen[s.id] = true; });
-            var sChanged = false;
-            data.surveys.forEach(function (s) {
-              if (s && s.id && !sSeen[s.id]) { sSeen[s.id] = true; state.surveys.push(s); sChanged = true; }
-            });
-            if (sChanged) {
-              state.surveys.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
-              saveJSON(LS.surveys, state.surveys);
-            }
-          }
-          if (touched && (state.route.name === 'admin' || state.route.name === 'admin-surveys' || state.route.name === 'orders' || state.route.name === 'reviews')) {
-            var st = view.scrollTop;
-            render();
-            view.scrollTop = st;
-          }
+          if (!data || !Array.isArray(data.reviews)) return;
+          if (mergeReviews(data.reviews)) rerenderKeepScroll(['reviews']);
         })
         .catch(function () {});
     } catch (e) {}
+  }
+  function adminOrderList() { return apiConfigured() ? state.adminOrders : state.orders; }
+  function adminSurveyList() { return apiConfigured() ? state.adminSurveys : state.surveys; }
+  function loadAdminState() {
+    if (!apiConfigured() || !state.adminToken) return Promise.resolve();
+    return apiRequest({ action: 'admin-state' }).then(function (data) {
+      if (!data) return;
+      state.adminOrders = (Array.isArray(data.orders) ? data.orders : []).map(sanitizeOrder).filter(Boolean)
+        .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+      state.adminSurveys = (Array.isArray(data.surveys) ? data.surveys : []).map(sanitizeSurvey).filter(Boolean)
+        .sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+      rerenderKeepScroll(['admin', 'admin-stats', 'admin-surveys']);
+    }).catch(function (err) {
+      if (err && (err.status === 401 || err.code === 'unauthorized')) adminSessionExpired();
+    });
+  }
+  /* Статусы только для заказов этого устройства (id + код), без чужих ПДн. */
+  function loadCustomerStatuses() {
+    if (!apiConfigured()) return;
+    var pairs = state.orders.filter(function (o) { return o && o.id && o.code; }).slice(0, 30)
+      .map(function (o) { return { id: o.id, code: o.code }; });
+    if (!pairs.length) return;
+    apiRequest({ action: 'statuses', orders: pairs }).then(function (data) {
+      var map = {};
+      (data && Array.isArray(data.statuses) ? data.statuses : []).forEach(function (s) {
+        if (s && s.id) map[s.id] = s;
+      });
+      var changed = false;
+      state.orders.forEach(function (o) {
+        var s = map[o.id];
+        if (!s) return;
+        if (s.status && STATUS[s.status] && o.status !== s.status) {
+          o.status = s.status;
+          changed = true;
+        }
+        var u = Number(s.updatedAt);
+        if (isFinite(u) && u > 0) o.updatedAt = u;
+      });
+      if (changed) {
+        saveJSON(LS.orders, state.orders);
+        rerenderKeepScroll(['orders']);
+      }
+    }).catch(function () {});
+  }
+  function syncRouteData() {
+    var name = state.route.name;
+    if (name === 'orders') loadCustomerStatuses();
+    else if (name === 'reviews') loadReviewsFromApi();
+    else if (name === 'admin' || name === 'admin-stats' || name === 'admin-surveys') {
+      if (apiConfigured()) {
+        if (state.adminToken) loadAdminState();
+      } else {
+        reloadOrders();
+        reloadSurveys();
+      }
+    }
   }
 
   /* ---------- отзывы ---------- */
@@ -217,13 +421,18 @@
   }
   function buildReviews(stored) {
     var seeds = Array.isArray(CFG.seedReviews) ? CFG.seedReviews : [];
-    var out = seeds.slice();
+    var out = [];
     var seen = {};
-    out.forEach(function (r) { if (r && r.id) seen[r.id] = true; });
+    seeds.forEach(function (r) {
+      var clean = sanitizeReview(r);
+      if (clean && !seen[clean.id]) { seen[clean.id] = true; out.push(clean); }
+    });
     (Array.isArray(stored) ? stored : []).forEach(function (r) {
       if (!r || !r.id || isSeedReview(r) || seen[r.id]) return;
+      var clean = sanitizeReview(r);
+      if (!clean) return;
       seen[r.id] = true;
-      out.push(r);
+      out.push(clean);
     });
     return out;
   }
@@ -233,18 +442,26 @@
   function reloadReviews() {
     state.reviews = buildReviews(loadJSON(LS.reviews, []));
   }
+  function reloadSurveys() {
+    var raw = loadJSON(LS.surveys, []);
+    state.surveys = Array.isArray(raw) ? raw.map(sanitizeSurvey).filter(Boolean) : [];
+    return state.surveys;
+  }
   function mergeReviews(remote) {
-    if (!Array.isArray(remote) || !remote.length) return;
+    if (!Array.isArray(remote) || !remote.length) return false;
     var byId = {};
     state.reviews.forEach(function (r) { if (r && r.id) byId[r.id] = r; });
     var changed = false;
     remote.forEach(function (r) {
-      if (!r || !r.id) return;
-      if (!byId[r.id]) { byId[r.id] = r; changed = true; }
+      var clean = sanitizeReview(r);
+      if (!clean || !clean.id || byId[clean.id]) return;
+      byId[clean.id] = clean;
+      changed = true;
     });
-    if (!changed) return;
+    if (!changed) return false;
     state.reviews = Object.keys(byId).map(function (k) { return byId[k]; });
     persistReviews();
+    return true;
   }
   function reviewTs(r) {
     if (!r) return 0;
@@ -637,7 +854,7 @@
   }
 
   /* ---------- роутинг ---------- */
-  var KNOWN = ['home', 'menu', 'item', 'cart', 'about', 'contacts', 'profile', 'orders', 'reviews', 'survey', 'admin', 'admin-surveys'];
+  var KNOWN = ['home', 'menu', 'item', 'cart', 'about', 'contacts', 'profile', 'orders', 'reviews', 'survey', 'admin', 'admin-stats', 'admin-surveys'];
   function parseRoute() {
     var raw = location.hash.replace(/^#\/?/, '');
     var qi = raw.indexOf('?');
@@ -824,9 +1041,20 @@
             '<button type="button" data-pdp="plus" aria-label="Увеличить количество">' + icon('plus') + '</button>' +
           '</div>' +
           '<button type="button" class="btn btn-cream btn-block" data-action="add-to-cart" data-id="' + esc(item.id) + '">Добавить в корзину</button>' +
+          '<button type="button" class="btn btn-ghost btn-block pdp-cart-btn" id="pdp-go-cart" data-nav="#/cart"' + (cartCount() ? '' : ' hidden') + '>' +
+            icon('bag') + '<span id="pdp-go-cart-label">Перейти в корзину' + (cartCount() ? ' · ' + cartCount() : '') + '</span>' +
+          '</button>' +
         '</div>' +
         upsell +
       '</div>';
+  }
+  function refreshPdpCartButton() {
+    var btn = document.getElementById('pdp-go-cart');
+    if (!btn) return;
+    var n = cartCount();
+    btn.hidden = n <= 0;
+    var label = document.getElementById('pdp-go-cart-label');
+    if (label) label.textContent = 'Перейти в корзину' + (n ? ' · ' + n : '');
   }
 
   function cartItemHTML(line, index) {
@@ -975,6 +1203,19 @@
             '<button type="button" class="btn btn-cream btn-block" data-action="scroll-review-form">Оставить отзыв</button>' +
           '</section>' +
           '<section class="reviews-list" aria-label="Отзывы гостей">' + listHTML + '</section>' +
+          '<section class="yandex-reviews" aria-labelledby="yandex-reviews-title">' +
+            '<div class="yandex-reviews-head">' +
+              '<span class="yandex-reviews-ico" aria-hidden="true">' + icon('pin') + '</span>' +
+              '<div class="yandex-reviews-text">' +
+                '<h2 class="section-title" id="yandex-reviews-title">Отзывы на Яндекс Картах</h2>' +
+                '<p class="yandex-reviews-sub">Кофе и десерты · Кострома, ул. Малышковская, 4</p>' +
+              '</div>' +
+            '</div>' +
+            (CFG.yandexReviewsWidgetUrl
+              ? '<div class="yandex-widget-wrap"><iframe class="yandex-widget" src="' + esc(CFG.yandexReviewsWidgetUrl) + '" title="Отзывы о кофейне «Кофе и десерты» на Яндекс Картах" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms" referrerpolicy="no-referrer"></iframe></div>'
+              : '') +
+            '<a class="btn btn-ghost btn-block yandex-reviews-link" href="' + esc(CFG.yandexReviewsUrl || CFG.mapUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('star') + 'Оставить отзыв на Яндекс Картах</a>' +
+          '</section>' +
           '<section class="review-form-card" id="review-form-card" aria-labelledby="review-form-title">' +
             '<h2 class="section-title" id="review-form-title">Оставить отзыв</h2>' +
             '<form id="review-form" novalidate>' +
@@ -992,6 +1233,7 @@
                 '<textarea id="review-text" name="text" rows="4" maxlength="600" placeholder="Расскажите о напитках, десертах и обслуживании…" aria-describedby="review-text-err"></textarea>' +
                 '<p class="field-error" id="review-text-err" hidden></p>' +
               '</div>' +
+              '<p class="field-error" id="review-api-err" role="alert" hidden></p>' +
               '<button type="submit" class="btn btn-cream btn-block">Опубликовать отзыв</button>' +
             '</form>' +
           '</section>' +
@@ -1009,11 +1251,12 @@
     '</label>';
   }
   function surveyRadioQ(num, qid, title, options, follow) {
-    return '<fieldset class="survey-q' + (follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '"' + (follow ? ' hidden' : '') + '>' +
-      '<legend class="survey-q-title"><span class="survey-q-num">' + num + '</span><span>' + esc(title) + ' <span class="survey-req" aria-label="обязательный вопрос">*</span></span></legend>' +
+    var titleId = 'sv-title-' + qid;
+    return '<div class="survey-q' + (follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '" role="radiogroup" aria-labelledby="' + titleId + '"' + (follow ? ' hidden' : '') + '>' +
+      '<div class="survey-q-title" id="' + titleId + '"><span class="survey-q-num" aria-hidden="true">' + num + '</span><span class="survey-q-text">' + esc(title) + ' <span class="survey-req" aria-hidden="true">*</span></span></div>' +
       '<div class="choice-list">' + options.map(function (o) { return surveyChoiceHTML('radio', qid, o[0], o[1]); }).join('') + '</div>' +
       '<p class="field-error survey-err" data-err-for="' + qid + '" hidden></p>' +
-    '</fieldset>';
+    '</div>';
   }
   function surveyTextQ(num, qid, title, hint, placeholder, opts) {
     opts = opts || {};
@@ -1022,16 +1265,17 @@
       ? '<textarea class="survey-textarea" id="' + id + '" name="' + qid + '" rows="3" maxlength="1000" placeholder="' + esc(placeholder) + '"></textarea>'
       : '<input class="survey-input" id="' + id + '" name="' + qid + '" type="text" maxlength="200" autocomplete="off" placeholder="' + esc(placeholder) + '">';
     return '<div class="survey-q' + (opts.follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '"' + (opts.follow ? ' hidden' : '') + '>' +
-      '<label class="survey-q-title survey-q-title--block" for="' + id + '"><span class="survey-q-num">' + num + '</span>' +
-        '<span>' + esc(title) + (hint ? '<small class="survey-q-hint">' + esc(hint) + '</small>' : '') + '</span>' +
+      '<label class="survey-q-title survey-q-title--block" for="' + id + '"><span class="survey-q-num" aria-hidden="true">' + num + '</span>' +
+        '<span class="survey-q-text">' + esc(title) + (hint ? '<small class="survey-q-hint">' + esc(hint) + '</small>' : '') + '</span>' +
       '</label>' +
       control +
       '<p class="field-error survey-err" data-err-for="' + qid + '" hidden></p>' +
     '</div>';
   }
   function surveyChecksQ(num, qid, title, options, follow) {
-    return '<fieldset class="survey-q' + (follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '"' + (follow ? ' hidden' : '') + '>' +
-      '<legend class="survey-q-title"><span class="survey-q-num">' + num + '</span><span>' + esc(title) + ' <span class="survey-req" aria-label="обязательный вопрос">*</span></span></legend>' +
+    var titleId = 'sv-title-' + qid;
+    return '<div class="survey-q' + (follow ? ' survey-q--follow' : '') + '" data-q="' + qid + '" role="group" aria-labelledby="' + titleId + '"' + (follow ? ' hidden' : '') + '>' +
+      '<div class="survey-q-title" id="' + titleId + '"><span class="survey-q-num" aria-hidden="true">' + num + '</span><span class="survey-q-text">' + esc(title) + ' <span class="survey-req" aria-hidden="true">*</span></span></div>' +
       '<p class="survey-q-hint">Можно выбрать несколько вариантов.</p>' +
       '<div class="choice-list">' + options.map(function (o) { return surveyChoiceHTML('checkbox', qid, o[0], o[1]); }).join('') + '</div>' +
       '<div class="survey-other" id="q7-other-wrap" hidden>' +
@@ -1039,7 +1283,7 @@
         '<input class="survey-input" id="sv-q7-other-text" name="q7_other" type="text" maxlength="200" autocomplete="off" placeholder="Напишите, что именно…">' +
       '</div>' +
       '<p class="field-error survey-err" data-err-for="' + qid + '" hidden></p>' +
-    '</fieldset>';
+    '</div>';
   }
 
   function surveyDoneHTML() {
@@ -1095,6 +1339,7 @@
             ], true) +
             surveyTextQ(8, 'q8', 'Есть ли бариста, к которому вы предпочитаете не обращаться?', 'Если да, почему?', 'Расскажите…') +
             surveyTextQ(9, 'q9', 'Что нам стоит улучшить, чтобы вы чаще возвращались к нам?', '', 'Ваши пожелания…', { textarea: true }) +
+            '<p class="field-error survey-api-err" id="survey-api-err" role="alert" hidden></p>' +
             '<button type="submit" class="btn btn-cream btn-block survey-submit">Отправить ответы</button>' +
           '</form>' +
         '</div>' +
@@ -1113,7 +1358,7 @@
           '<form id="admin-login-form" class="admin-login-form" novalidate>' +
             '<div class="field">' +
               '<label for="admin-pin">Код доступа</label>' +
-              '<input id="admin-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off" placeholder="••••" aria-describedby="admin-pin-err">' +
+              '<input id="admin-pin" name="pin" type="password" inputmode="text" maxlength="64" autocomplete="off" placeholder="Код доступа" aria-describedby="admin-pin-err">' +
               '<p class="field-error" id="admin-pin-err" hidden></p>' +
             '</div>' +
             '<button type="submit" class="btn btn-cream btn-block">Войти</button>' +
@@ -1131,7 +1376,7 @@
   ];
   function adminCounts() {
     var c = { active: 0, new: 0, preparing: 0, ready: 0, all: 0 };
-    state.orders.forEach(function (o) {
+    adminOrderList().forEach(function (o) {
       if (!o) return;
       var s = orderStatus(o);
       c.all += 1;
@@ -1157,7 +1402,7 @@
   function adminFilteredOrders() {
     var current = ADMIN_FILTERS[0];
     ADMIN_FILTERS.forEach(function (f) { if (f.id === state.adminFilter) current = f; });
-    return state.orders.slice()
+    return adminOrderList().slice()
       .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); })
       .filter(function (o) { return o && current.match(o) && adminMatches(o, state.adminSearch); });
   }
@@ -1178,9 +1423,9 @@
   function adminMsgHTML(o) {
     var st = orderStatus(o);
     var p = o.pickup || {};
-    var created = timeFmt.format(new Date(o.createdAt || Date.now()));
-    var items = (o.items || []).map(function (it) {
-      return '<div class="admin-item"><span>' + esc(it.name) + ' × ' + it.qty +
+    var created = formatTime(o.createdAt);
+    var items = (Array.isArray(o.items) ? o.items : []).map(function (it) {
+      return '<div class="admin-item"><span>' + esc(it.name) + ' × ' + esc(it.qty) +
         (it.opts ? '<small>' + esc(it.opts) + '</small>' : '') +
         '</span><span>' + esc(money(it.sum)) + '</span></div>';
     }).join('');
@@ -1190,7 +1435,7 @@
     var hist = '';
     if (Array.isArray(o.history) && o.history.length > 1) {
       var last = o.history[o.history.length - 1];
-      if (last && last.at) hist = '<div class="admin-history">Статус обновлён в ' + esc(timeFmt.format(new Date(last.at))) + '</div>';
+      if (last && last.at) hist = '<div class="admin-history">Статус обновлён в ' + esc(formatTime(last.at)) + '</div>';
     }
     return '' +
       '<article class="admin-msg admin-msg--' + st + '" data-order-id="' + esc(o.id) + '">' +
@@ -1234,7 +1479,7 @@
       var sep = '';
       if (k !== dayLabel) {
         dayLabel = k;
-        sep = '<div class="admin-day"><span>' + (k === todayKey ? 'Сегодня' : esc(dateFmt.format(new Date(o.createdAt || Date.now())))) + '</span></div>';
+        sep = '<div class="admin-day"><span>' + (k === todayKey ? 'Сегодня' : esc(formatDay(o.createdAt))) + '</span></div>';
       }
       return sep + adminMsgHTML(o);
     }).join('');
@@ -1253,7 +1498,7 @@
   function adminSummaryHTML() {
     var today = dayKey(new Date());
     var active = 0, ready = 0, todaySum = 0;
-    state.orders.forEach(function (o) {
+    adminOrderList().forEach(function (o) {
       if (!o) return;
       var s = orderStatus(o);
       if (s === 'new' || s === 'preparing' || s === 'ready') active += 1;
@@ -1282,7 +1527,7 @@
           '<div class="admin-tools">' +
             '<div class="admin-tabs">' +
               '<span class="admin-tab is-current">Заказы</span>' +
-              '<a class="admin-tab" href="#/admin-surveys">' + icon('list') + 'Анкеты гостей' + (state.surveys.length ? '<span class="admin-tab-count">' + state.surveys.length + '</span>' : '') + '</a>' +
+              '<a class="admin-tab" href="#/admin-stats">' + icon('list') + 'Статистика' + (adminSurveyList().length ? '<span class="admin-tab-count">' + adminSurveyList().length + '</span>' : '') + '</a>' +
             '</div>' +
             '<div class="searchbar admin-search" role="search">' + icon('search') +
               '<input id="admin-search" type="search" value="' + esc(state.adminSearch) + '" placeholder="Номер заказа или имя гостя…" aria-label="Поиск по заказам" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
@@ -1295,79 +1540,179 @@
         '<div class="admin-keyboard" id="admin-keys">' + adminKeysHTML() + '</div>' +
       '</div>';
   }
-  function surveyResponsesHTML() {
+  /* ---------- статистика по опросу (без показа анкет целиком) ---------- */
+  function adminStatsData() {
+    var list = adminSurveyList();
+    function counts(field) {
+      var map = {};
+      list.forEach(function (s) {
+        var v = String(s && s[field] != null ? s[field] : '').trim();
+        if (v) map[v] = (map[v] || 0) + 1;
+      });
+      return map;
+    }
+    var q7 = {};
+    list.forEach(function (s) {
+      var arr = s && Array.isArray(s.q7) ? s.q7 : [];
+      arr.forEach(function (v) {
+        var k = String(v || '').trim();
+        if (k) q7[k] = (q7[k] || 0) + 1;
+      });
+    });
+    function topNames(field) {
+      var map = {};
+      list.forEach(function (s) {
+        var raw = String(s && s[field] != null ? s[field] : '');
+        raw.split(/[,;]+|\s+и\s+/i).forEach(function (part) {
+          var name = part.trim().replace(/\s+/g, ' ');
+          if (name.length < 2) return;
+          var key = name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
+          map[key] = (map[key] || 0) + 1;
+        });
+      });
+      return Object.keys(map).map(function (k) { return { name: k, count: map[k] }; })
+        .sort(function (a, b) { return b.count - a.count || a.name.localeCompare(b.name); })
+        .slice(0, 5);
+    }
+    var total = list.length;
+    var happyCoffee = 0, happyService = 0, suggestions = 0, q7total = 0;
+    list.forEach(function (s) {
+      if (s.q4 === 'Нет, всегда доволен(а)') happyCoffee += 1;
+      if (s.q6 === 'Нет, всегда доволен(а)') happyService += 1;
+      if (String(s.q9 || '').trim()) suggestions += 1;
+    });
+    Object.keys(q7).forEach(function (k) { q7total += q7[k]; });
+    return {
+      total: total, q1: counts('q1'), q4: counts('q4'), q6: counts('q6'),
+      q7: q7, q7total: q7total,
+      topCoffee: topNames('q2'), topService: topNames('q3'),
+      happyCoffee: happyCoffee, happyService: happyService, suggestions: suggestions
+    };
+  }
+  function statsBarsHTML(options, counts, total) {
+    return '<div class="stat-rows">' + options.map(function (label) {
+      var count = counts[label] || 0;
+      var pct = total ? Math.round((count / total) * 100) : 0;
+      return '<div class="stat-row">' +
+        '<div class="stat-row-head"><span>' + esc(label) + '</span><span class="stat-row-val">' + count + ' · ' + pct + '%</span></div>' +
+        '<div class="stat-bar"><span class="stat-bar-fill" style="width:' + (count ? Math.max(pct, 5) : 0) + '%"></span></div>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+  function statsNamesHTML(list, emptyText) {
+    if (!list.length) return '<p class="stat-empty">' + esc(emptyText) + '</p>';
+    var max = list[0].count || 1;
+    return '<div class="stat-names">' + list.map(function (n) {
+      return '<div class="stat-name-row">' +
+        '<span class="stat-name">' + esc(n.name) + '</span>' +
+        '<span class="stat-name-bar"><span style="width:' + Math.max(Math.round((n.count / max) * 100), 8) + '%"></span></span>' +
+        '<span class="stat-name-count">' + n.count + '</span>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+  function adminStatsHTML() {
     if (!state.adminAuthed) return adminLoginHTML();
-    var list = state.surveys.slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    var s = adminStatsData();
+    var right = '<button type="button" class="icon-btn" data-action="admin-refresh" aria-label="Обновить статистику">' + icon('refresh') + '</button>';
     var body;
-    if (!list.length) {
+    if (!s.total) {
       body = '<div class="admin-empty">' +
         '<div class="empty-icon">' + icon('list') + '</div>' +
-        '<p class="admin-empty-title">Ответов пока нет</p>' +
-        '<p class="empty-text">Когда гости пройдут опрос «Помогите нам стать лучше», их ответы появятся здесь.</p>' +
+        '<p class="admin-empty-title">Статистики пока нет</p>' +
+        '<p class="empty-text">Когда гости ответят на вопросы о кофейне, здесь появятся цифры и диаграммы.</p>' +
       '</div>';
     } else {
-      body = '<div class="resp-list">' + list.map(function (s, idx) {
-        function row(label, val, other) {
-          if (val == null || val === '' || (Array.isArray(val) && !val.length)) return '';
-          var parts = Array.isArray(val) ? val.slice() : [String(val)];
-          if (other) {
-            var oi = parts.indexOf('Другое');
-            if (oi >= 0) parts[oi] = 'Другое: ' + other;
-            else parts.push('Другое: ' + other);
-          }
-          return '<div class="resp-row"><dt>' + esc(label) + '</dt><dd>' + esc(parts.join(', ')) + '</dd></div>';
-        }
-        var rows = '' +
-          row('1. Как часто вы посещаете наше кафе?', s.q1) +
-          row('2. Кто готовит самые вкусные напитки?', s.q2) +
-          row('3. Кто лучше всего обслуживает гостей?', s.q3) +
-          row('4. Не нравилось качество напитка?', s.q4) +
-          row('5. С кем из бариста это происходило?', s.q5) +
-          row('6. Не нравилось обслуживание?', s.q6) +
-          row('7. Что именно не понравилось?', s.q7, s.q7_other) +
-          row('8. К кому предпочитаете не обращаться?', s.q8) +
-          row('9. Что стоит улучшить?', s.q9);
-        return '<details class="resp-card"' + (idx === 0 ? ' open' : '') + '>' +
-          '<summary class="resp-sum">' +
-            '<span class="resp-num">#' + (list.length - idx) + '</span>' +
-            '<span class="resp-who"><span class="resp-date">' + esc(formatOrderDate(s.createdAt || 0)) + '</span>' +
-            '<span class="resp-preview">' + esc(s.q1 || 'Анкета') + '</span></span>' +
-            '<span class="resp-arrow" aria-hidden="true">' + icon('back') + '</span>' +
-          '</summary>' +
-          '<dl class="resp-rows">' + rows + '</dl>' +
-        '</details>';
-      }).join('') + '</div>';
+      var pctCoffee = Math.round((s.happyCoffee / s.total) * 100);
+      var pctService = Math.round((s.happyService / s.total) * 100);
+      body = '' +
+        '<div class="stats-grid">' +
+          '<div class="stat-tile"><span class="stat-tile-val">' + s.total + '</span><span class="stat-tile-label">' + plural(s.total, 'ответ', 'ответа', 'ответов') + '</span></div>' +
+          '<div class="stat-tile"><span class="stat-tile-val">' + pctCoffee + '%</span><span class="stat-tile-label">довольны качеством</span></div>' +
+          '<div class="stat-tile"><span class="stat-tile-val">' + pctService + '%</span><span class="stat-tile-label">довольны обслуживанием</span></div>' +
+        '</div>' +
+        '<section class="stat-card" aria-labelledby="stat-q1-title">' +
+          '<h2 class="stat-title" id="stat-q1-title">Как часто приходят гости</h2>' +
+          statsBarsHTML(['Каждый день', 'Несколько раз в неделю', 'Несколько раз в месяц', 'Редко'], s.q1, s.total) +
+        '</section>' +
+        '<section class="stat-card" aria-labelledby="stat-q4-title">' +
+          '<h2 class="stat-title" id="stat-q4-title">Качество напитков</h2>' +
+          statsBarsHTML(['Нет, всегда доволен(а)', 'Иногда', 'Часто'], s.q4, s.total) +
+        '</section>' +
+        '<section class="stat-card" aria-labelledby="stat-q6-title">' +
+          '<h2 class="stat-title" id="stat-q6-title">Обслуживание</h2>' +
+          statsBarsHTML(['Нет, всегда доволен(а)', 'Иногда', 'Часто'], s.q6, s.total) +
+        '</section>' +
+        '<section class="stat-card" aria-labelledby="stat-q7-title">' +
+          '<h2 class="stat-title" id="stat-q7-title">Что не понравилось</h2>' +
+          (s.q7total
+            ? statsBarsHTML(['Недоброжелательность или грубость', 'Отсутствие внимания к гостю', 'Медленное обслуживание', 'Невнимательность при принятии заказа', 'Другое'], s.q7, s.q7total)
+            : '<p class="stat-empty">Жалоб на обслуживание пока не отмечали.</p>') +
+        '</section>' +
+        '<section class="stat-card" aria-labelledby="stat-coffee-title">' +
+          '<h2 class="stat-title" id="stat-coffee-title">Лучшие напитки: кого хвалят</h2>' +
+          statsNamesHTML(s.topCoffee, 'Пока не указывали имён.') +
+        '</section>' +
+        '<section class="stat-card" aria-labelledby="stat-service-title">' +
+          '<h2 class="stat-title" id="stat-service-title">Лучшее обслуживание: кого хвалят</h2>' +
+          statsNamesHTML(s.topService, 'Пока не указывали имён.') +
+        '</section>' +
+        '<p class="stats-note">Пожеланий оставить: ' + s.suggestions + ' из ' + s.total + '. Статистика обновляется при открытии раздела и по кнопке обновления.</p>';
     }
     return '' +
       '<div class="screen screen--responses decor">' +
-        topbar({ title: 'Анкеты гостей', left: true, fallback: '#/admin' }) +
+        topbar({ title: 'Статистика', left: true, fallback: '#/admin', right: right }) +
         '<div class="responses-body">' +
-          (list.length ? '<p class="orders-hint">Ответов: ' + list.length + '. Нажмите на анкету, чтобы раскрыть все ответы.</p>' : '') +
+          (s.total ? '<p class="orders-hint">Ответов на опрос: ' + s.total + '. Здесь только сводные цифры — без анкет и имён гостей.</p>' : '') +
           body +
         '</div>' +
       '</div>';
   }
 
+  function adminFindOrder(id) {
+    var list = adminOrderList();
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
+    return null;
+  }
   function setOrderStatus(id, status) {
+    if (!STATUS[status]) return;
+    if (apiConfigured()) {
+      if (!state.adminToken) { adminSessionExpired(); return; }
+      var current = adminFindOrder(id);
+      if (!current || orderStatus(current) === status) return;
+      apiRequest({ action: 'status', id: id, status: status }).then(function (data) {
+        var clean = sanitizeOrder(data && data.order);
+        if (!clean) return;
+        var found = false;
+        state.adminOrders = state.adminOrders.map(function (o) {
+          if (o.id === clean.id) { found = true; return clean; }
+          return o;
+        });
+        if (!found) state.adminOrders.unshift(clean);
+        haptic('medium');
+        rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
+        toast('Заказ ' + orderCode(clean) + ' — ' + statusLabel(status, true).toLowerCase());
+      }).catch(function (err) {
+        if (err && (err.status === 401 || err.code === 'unauthorized')) adminSessionExpired();
+        else toast(apiUserMessage(err, 'Не удалось обновить статус'));
+      });
+      return;
+    }
     reloadOrders();
     var order = findOrder(id);
-    if (!order || !STATUS[status] || orderStatus(order) === status) return;
+    if (!order || orderStatus(order) === status) return;
     var at = Date.now();
     order.status = status;
     order.updatedAt = at;
     if (!Array.isArray(order.history)) order.history = [];
     order.history.push({ status: status, at: at });
     saveJSON(LS.orders, state.orders);
-    apiPost('status', { id: order.id, status: status, updatedAt: at });
     haptic('medium');
-    var st = view.scrollTop;
-    render();
-    view.scrollTop = st;
+    rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
     toast('Заказ ' + orderCode(order) + ' — ' + statusLabel(status, true).toLowerCase());
   }
   function openAdminStatusSheet(orderId) {
-    reloadOrders();
-    var o = findOrder(orderId);
+    if (!apiConfigured()) reloadOrders();
+    var o = adminFindOrder(orderId);
     if (!o) return;
     var cur = orderStatus(o);
     var rows = STATUS_ORDER.map(function (st) {
@@ -1414,7 +1759,7 @@
             '<a class="btn btn-cream" href="' + esc(CFG.vk) + '" target="_blank" rel="noopener noreferrer">' + icon('send') + 'Написать нам</a>' +
           '</div>' +
           '<div class="map-wrap">' +
-            '<iframe class="map-frame" src="' + esc(CFG.mapEmbedUrl || '') + '" title="Кофейня «Кофе и десерты» на карте: ' + esc(CFG.city + ', ' + CFG.address) + '" loading="lazy" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>' +
+            '<iframe class="map-frame" src="' + esc(CFG.mapEmbedUrl || '') + '" title="Кофейня «Кофе и десерты» на карте: ' + esc(CFG.city + ', ' + CFG.address) + '" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms" referrerpolicy="no-referrer"></iframe>' +
           '</div>' +
           '<a class="pill-link map-open" href="' + esc(CFG.mapUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('pin') + 'Открыть в Яндекс Картах</a>' +
         '</div>' +
@@ -1459,8 +1804,8 @@
         '<p class="orders-hint">Покажите номер заказа на кассе — по нему мы быстро найдём ваш заказ.</p>' +
         list.map(function (o) {
         var st = orderStatus(o);
-        var lines = (o.items || []).map(function (it) {
-          return '<div class="order-line"><span>' + esc(it.name) + ' × ' + it.qty +
+        var lines = (Array.isArray(o.items) ? o.items : []).map(function (it) {
+          return '<div class="order-line"><span>' + esc(it.name) + ' × ' + esc(it.qty) +
             (it.opts ? '<small class="line-opts">' + esc(it.opts) + '</small>' : '') +
             '</span><span>' + esc(money(it.sum)) + '</span></div>';
         }).join('');
@@ -1555,8 +1900,9 @@
       case 'admin':
         html = adminHTML(); title = 'Панель кассира — ' + CFG.name;
         break;
+      case 'admin-stats':
       case 'admin-surveys':
-        html = surveyResponsesHTML(); title = 'Анкеты гостей — ' + CFG.name;
+        html = adminStatsHTML(); title = 'Статистика — ' + CFG.name;
         break;
       default:
         html = homeHTML(); title = CFG.name + ' — уютная кофейня';
@@ -1674,14 +2020,16 @@
       '<p class="sheet-note sheet-note--code">После оформления вы получите номер заказа — покажите его на кассе.</p>' +
       '<form id="checkout-form" novalidate>' +
         '<div class="field">' +
-          '<label for="co-name">Имя <span>необязательно</span></label>' +
-          '<input id="co-name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Как к вам обращаться…" value="' + esc(state.user ? state.user.first_name : '') + '" data-autofocus>' +
+          '<label for="co-name">Имя <span>обязательно</span></label>' +
+          '<input id="co-name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Как к вам обращаться…" value="' + esc(state.user ? state.user.first_name : '') + '" required aria-required="true" aria-describedby="co-name-err" data-autofocus>' +
+          '<p class="field-error" id="co-name-err" hidden></p>' +
         '</div>' +
         '<div class="field">' +
-          '<label for="co-phone">Телефон <span>необязательно</span></label>' +
-          '<input id="co-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="+7 900 000-00-00" aria-describedby="co-phone-err">' +
+          '<label for="co-phone">Телефон <span>обязательно</span></label>' +
+          '<input id="co-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="+7 900 000-00-00" required aria-required="true" aria-describedby="co-phone-err">' +
           '<p class="field-error" id="co-phone-err" hidden></p>' +
         '</div>' +
+        '<p class="field-error" id="co-api-err" role="alert" hidden></p>' +
         '<button type="submit" class="btn btn-cream btn-block">Подтвердить заказ</button>' +
       '</form>' +
       '<button type="button" class="sheet-cancel" data-close-sheet>Вернуться в корзину</button>'
@@ -1690,34 +2038,76 @@
 
   function submitAdminLogin(form) {
     var input = form.elements.pin;
+    var btn = form.querySelector('button[type="submit"]');
     var err = document.getElementById('admin-pin-err');
     var val = String(input.value || '').trim();
-    err.hidden = true;
-    input.setAttribute('aria-invalid', 'false');
-    if (!CFG.adminPin || val === String(CFG.adminPin)) {
+
+    function fail(msg) {
+      err.textContent = msg;
+      err.hidden = false;
+      input.setAttribute('aria-invalid', 'true');
+      input.value = '';
+      input.focus();
+      if (btn) btn.disabled = false;
+      haptic('light');
+    }
+    function succeed(token) {
+      state.adminToken = token || '';
       state.adminAuthed = true;
-      try { sessionStorage.setItem('cafe_admin_ok', '1'); } catch (e) {}
+      try {
+        sessionStorage.setItem('cafe_admin_ok', '1');
+        if (token) sessionStorage.setItem('cafe_admin_token', token);
+        else sessionStorage.removeItem('cafe_admin_token');
+      } catch (e) {}
       haptic('medium');
       render();
       view.scrollTop = 0;
+      if (apiConfigured()) loadAdminState();
+    }
+
+    err.hidden = true;
+    input.setAttribute('aria-invalid', 'false');
+
+    if (apiConfigured()) {
+      if (!val) { fail('Введите код доступа.'); return; }
+      if (btn) btn.disabled = true;
+      apiRequest({ action: 'admin-login', pin: val }, { noAuth: true }).then(function (data) {
+        if (btn) btn.disabled = false;
+        if (!data || !data.token) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
+        succeed(data.token);
+      }).catch(function (e) {
+        fail(apiUserMessage(e, 'Не удалось войти. Попробуйте ещё раз.'));
+      });
       return;
     }
-    err.textContent = val ? 'Неверный код доступа. Попробуйте ещё раз.' : 'Введите код доступа.';
-    err.hidden = false;
-    input.setAttribute('aria-invalid', 'true');
-    input.value = '';
-    input.focus();
-    haptic('light');
+
+    if (!CFG.adminPinHash) {
+      fail('Вход в локальном режиме отключён: задайте adminPinHash в assets/js/config.js.');
+      return;
+    }
+    if (!val) { fail('Введите код доступа.'); return; }
+    if (btn) btn.disabled = true;
+    sha256Hex(val).then(function (hash) {
+      if (btn) btn.disabled = false;
+      if (hash === String(CFG.adminPinHash).toLowerCase()) succeed('');
+      else fail('Неверный код доступа. Попробуйте ещё раз.');
+    }).catch(function () {
+      fail('Не удалось проверить код в этом браузере. Откройте приложение по HTTPS.');
+    });
   }
 
   function submitReview(form) {
+    if (state.reviewSending) return;
     var ratingEl = form.querySelector('input[name="rating"]:checked');
     var textEl = form.elements.text;
     var authorEl = form.elements.author;
     var rateErr = document.getElementById('review-rating-err');
     var textErr = document.getElementById('review-text-err');
+    var apiErr = document.getElementById('review-api-err');
+    var submitBtn = form.querySelector('button[type="submit"]');
     rateErr.hidden = true;
     textErr.hidden = true;
+    if (apiErr) apiErr.hidden = true;
     textEl.removeAttribute('aria-invalid');
     var ok = true;
     if (!ratingEl) {
@@ -1743,23 +2133,49 @@
       return;
     }
     var author = ((authorEl && authorEl.value) || '').trim().slice(0, 40) || 'Гость';
-    var review = {
+    var payload = { author: author, rating: Number(ratingEl.value) || 5, text: text.slice(0, 600) };
+
+    function finish(review) {
+      state.reviewSending = false;
+      if (submitBtn) submitBtn.disabled = false;
+      var saved = sanitizeReview(review);
+      if (!saved) return;
+      state.reviews.unshift(saved);
+      state.lastReviewId = saved.id;
+      persistReviews();
+      postWebhook(CFG.reviewsWebhookUrl, saved);
+      haptic('medium');
+      render();
+      view.scrollTop = 0;
+      view.focus({ preventScroll: true });
+      toast('Спасибо за отзыв!');
+    }
+
+    if (apiConfigured()) {
+      state.reviewSending = true;
+      if (submitBtn) submitBtn.disabled = true;
+      apiRequest({ action: 'review', review: payload }).then(function (data) {
+        if (!data || !data.review) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
+        finish(data.review);
+      }).catch(function (err) {
+        state.reviewSending = false;
+        if (submitBtn) submitBtn.disabled = false;
+        if (apiErr) {
+          apiErr.textContent = apiUserMessage(err, 'Не удалось отправить отзыв. Попробуйте ещё раз.');
+          apiErr.hidden = false;
+        }
+        haptic('light');
+      });
+      return;
+    }
+
+    finish({
       id: 'r' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
       author: author,
-      rating: Number(ratingEl.value) || 5,
-      text: text.slice(0, 600),
+      rating: payload.rating,
+      text: payload.text,
       createdAt: Date.now()
-    };
-    state.reviews.unshift(review);
-    state.lastReviewId = review.id;
-    persistReviews();
-    postWebhook(CFG.reviewsWebhookUrl, review);
-    apiPost('review', { review: review });
-    haptic('medium');
-    render();
-    view.scrollTop = 0;
-    view.focus({ preventScroll: true });
-    toast('Спасибо за отзыв!');
+    });
   }
 
   function setSurveyErr(form, qid, msg) {
@@ -1777,15 +2193,17 @@
   }
 
   function submitSurvey(form) {
+    if (state.surveySending) return;
     var q1 = form.querySelector('input[name="q1"]:checked');
     var q4 = form.querySelector('input[name="q4"]:checked');
     var q6 = form.querySelector('input[name="q6"]:checked');
-    var q5Node = form.querySelector('[data-q="q5"]');
-    var q7Node = form.querySelector('[data-q="q7"]');
     var show5 = !!(q4 && q4.value !== 'no');
     var show7 = !!(q6 && q6.value !== 'no');
     var q7Checked = Array.prototype.slice.call(form.querySelectorAll('input[name="q7"]:checked'));
     var invalid = null;
+    var apiErr = document.getElementById('survey-api-err');
+    var submitBtn = form.querySelector('button[type="submit"]');
+    if (apiErr) apiErr.hidden = true;
 
     ['q1', 'q4', 'q6', 'q7'].forEach(function (qid) { setSurveyErr(form, qid, ''); });
 
@@ -1817,9 +2235,7 @@
     var q7Labels = q7Checked.map(function (i) { return surveyLabel(q7Map, i.value); });
     var otherText = ((form.elements.q7_other && form.elements.q7_other.value) || '').trim().slice(0, 200);
 
-    var survey = {
-      id: 's' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
-      createdAt: Date.now(),
+    var surveyPayload = {
       q1: surveyLabel(q1Map, q1.value),
       q2: ((form.elements.q2 && form.elements.q2.value) || '').trim().slice(0, 200),
       q3: ((form.elements.q3 && form.elements.q3.value) || '').trim().slice(0, 200),
@@ -1832,17 +2248,45 @@
       q9: ((form.elements.q9 && form.elements.q9.value) || '').trim().slice(0, 1000)
     };
 
-    state.surveys.push(survey);
-    if (state.surveys.length > 200) state.surveys = state.surveys.slice(-200);
-    saveJSON(LS.surveys, state.surveys);
-    postWebhook(CFG.surveyWebhookUrl, survey);
-    apiPost('survey', { survey: survey });
-    state.surveySent = true;
-    haptic('medium');
-    render();
-    view.scrollTop = 0;
-    view.focus({ preventScroll: true });
-    toast('Спасибо за ответы!');
+    function finish(saved) {
+      state.surveySending = false;
+      if (submitBtn) submitBtn.disabled = false;
+      var survey = sanitizeSurvey(saved);
+      if (!survey) return;
+      state.surveys.push(survey);
+      if (state.surveys.length > 200) state.surveys = state.surveys.slice(-200);
+      saveJSON(LS.surveys, state.surveys);
+      postWebhook(CFG.surveyWebhookUrl, survey);
+      state.surveySent = true;
+      haptic('medium');
+      render();
+      view.scrollTop = 0;
+      view.focus({ preventScroll: true });
+      toast('Спасибо за ответы!');
+    }
+
+    if (apiConfigured()) {
+      state.surveySending = true;
+      if (submitBtn) submitBtn.disabled = true;
+      apiRequest({ action: 'survey', survey: surveyPayload }).then(function (data) {
+        if (!data || !data.survey) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
+        finish(data.survey);
+      }).catch(function (err) {
+        state.surveySending = false;
+        if (submitBtn) submitBtn.disabled = false;
+        if (apiErr) {
+          apiErr.textContent = apiUserMessage(err, 'Не удалось отправить ответы. Попробуйте ещё раз.');
+          apiErr.hidden = false;
+        }
+        haptic('light');
+      });
+      return;
+    }
+
+    finish(Object.assign({
+      id: 's' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
+      createdAt: Date.now()
+    }, surveyPayload));
   }
 
   function onSubmit(e) {
@@ -1853,57 +2297,107 @@
     if (form.id === 'survey-form') { e.preventDefault(); submitSurvey(form); return; }
     if (form.id !== 'checkout-form') return;
     e.preventDefault();
+    if (state.checkoutSending) return;
     var nameEl = form.elements.name;
     var phoneEl = form.elements.phone;
-    var errEl = document.getElementById('co-phone-err');
+    var nameErr = document.getElementById('co-name-err');
+    var phoneErr = document.getElementById('co-phone-err');
+    var apiErr = document.getElementById('co-api-err');
+    var submitBtn = form.querySelector('button[type="submit"]');
+    var name = (nameEl.value || '').trim().replace(/\s+/g, ' ');
     var phone = (phoneEl.value || '').trim();
     var digits = phone.replace(/\D/g, '');
 
-    errEl.hidden = true;
+    nameErr.hidden = true;
+    phoneErr.hidden = true;
+    if (apiErr) apiErr.hidden = true;
+    nameEl.setAttribute('aria-invalid', 'false');
     phoneEl.setAttribute('aria-invalid', 'false');
 
-    if (phone && (digits.length < 10 || digits.length > 15)) {
-      errEl.textContent = 'Проверьте номер: нужно 10–15 цифр, например\u00A0+7\u00A0900\u00A0000-00-00.';
-      errEl.hidden = false;
+    var firstInvalid = null;
+    if (name.length < 2) {
+      nameErr.textContent = 'Укажите имя — минимум 2 символа.';
+      nameErr.hidden = false;
+      nameEl.setAttribute('aria-invalid', 'true');
+      firstInvalid = nameEl;
+    }
+    if (digits.length < 10 || digits.length > 15) {
+      phoneErr.textContent = 'Укажите телефон: нужно 10–15 цифр, например\u00A0+7\u00A0900\u00A0000-00-00.';
+      phoneErr.hidden = false;
       phoneEl.setAttribute('aria-invalid', 'true');
-      phoneEl.focus();
+      firstInvalid = firstInvalid || phoneEl;
+    }
+    if (firstInvalid) {
+      firstInvalid.focus();
+      haptic('light');
       return;
     }
 
     var t = totals();
     if (!t.lines.length) { closeSheet(); render(); return; }
 
+    var pickup = pickupOrderInfo();
+    var apiOrderPayload = {
+      action: 'create',
+      order: {
+        name: name.slice(0, 60),
+        phone: phone.slice(0, 20),
+        pickup: pickup,
+        items: t.lines.map(function (l) { return { id: l.id, qty: l.qty, opts: l.opts }; })
+      }
+    };
+
+    function finish(savedOrder) {
+      state.checkoutSending = false;
+      if (submitBtn) submitBtn.disabled = false;
+      var order = sanitizeOrder(savedOrder);
+      if (!order) return;
+      state.orders.unshift(order);
+      if (state.orders.length > 60) state.orders = state.orders.slice(0, 60);
+      saveJSON(LS.orders, state.orders);
+      clearCart();
+      state.pickup = { mode: 'asap', slot: '' };
+      saveJSON(LS.pickup, state.pickup);
+      render();
+      haptic('medium');
+      postWebhook(CFG.orderWebhookUrl, order);
+      openSuccess(order);
+    }
+
+    if (apiConfigured()) {
+      state.checkoutSending = true;
+      if (submitBtn) submitBtn.disabled = true;
+      apiRequest(apiOrderPayload).then(function (data) {
+        if (!data || !data.order) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
+        finish(data.order);
+      }).catch(function (err) {
+        state.checkoutSending = false;
+        if (submitBtn) submitBtn.disabled = false;
+        if (apiErr) {
+          apiErr.textContent = apiUserMessage(err, 'Не удалось оформить заказ. Попробуйте ещё раз.');
+          apiErr.hidden = false;
+        }
+        haptic('light');
+      });
+      return;
+    }
+
     var now = Date.now();
     var seq = nextOrderSeq(now);
-
-    var order = {
+    finish({
       id: 'o' + now.toString(36) + Math.floor(100 + Math.random() * 900),
       num: seq,
       code: orderCodeFor(seq, now),
       createdAt: now,
       updatedAt: now,
-      name: (nameEl.value || '').trim().slice(0, 60),
+      name: name.slice(0, 60),
       phone: phone.slice(0, 20),
       items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, opts: l.label, qty: l.qty, price: l.price, sum: l.sum }; }),
       total: t.total,
-      pickup: pickupOrderInfo(),
+      pickup: pickup,
       status: 'new',
       history: [{ status: 'new', at: now }]
-    };
-
-    state.orders.unshift(order);
-    if (state.orders.length > 60) state.orders = state.orders.slice(0, 60);
-    saveJSON(LS.orders, state.orders);
-    clearCart();
-    state.pickup = { mode: 'asap', slot: '' };
-    saveJSON(LS.pickup, state.pickup);
-    render();
-    haptic('medium');
-
-    postWebhook(CFG.orderWebhookUrl, order);
-    apiPost('create', { order: order });
-
-    openSuccess(order);
+    });
   }
 
   function openSuccess(order) {
@@ -2092,6 +2586,7 @@
           if (nextUp && nextUp.focus) nextUp.focus({ preventScroll: true });
           toast(uitem.name + ' — добавлено в корзину');
         } else {
+          refreshPdpCartButton();
           restartAnimation(el, 'is-bumped');
           toast(uitem.name + ' — добавлено к заказу');
         }
@@ -2146,7 +2641,10 @@
         addToCart(aid, state.pdpQty, state.pdpOpts);
         haptic('medium');
         renderTabbar();
+        refreshPdpCartButton();
         restartAnimation(el, 'is-bumped');
+        var goCartBtn = document.getElementById('pdp-go-cart');
+        if (goCartBtn && !goCartBtn.hidden) restartAnimation(goCartBtn, 'is-bumped');
         toast(aitem.name + ' × ' + state.pdpQty + ' — в корзине');
         break;
       }
@@ -2312,20 +2810,33 @@
         break;
       }
       case 'admin-refresh': {
-        reloadOrders();
-        loadOrdersFromApi();
-        var arSt = view.scrollTop;
-        render();
-        view.scrollTop = arSt;
+        var onStats = state.route.name === 'admin-stats' || state.route.name === 'admin-surveys';
+        if (apiConfigured()) {
+          if (!state.adminToken) { adminSessionExpired(); break; }
+          loadAdminState().then(function () {
+            toast(onStats ? 'Статистика обновлена' : 'Список заказов обновлён');
+          });
+        } else {
+          reloadOrders();
+          var arSt = view.scrollTop;
+          render();
+          view.scrollTop = arSt;
+          toast(onStats ? 'Статистика обновлена' : 'Список заказов обновлён');
+        }
         haptic('light');
-        toast('Список заказов обновлён');
         break;
       }
       case 'admin-logout': {
         state.adminAuthed = false;
+        state.adminToken = '';
+        state.adminOrders = [];
+        state.adminSurveys = [];
         state.adminFilter = 'active';
         state.adminSearch = '';
-        try { sessionStorage.removeItem('cafe_admin_ok'); } catch (err3) {}
+        try {
+          sessionStorage.removeItem('cafe_admin_ok');
+          sessionStorage.removeItem('cafe_admin_token');
+        } catch (err3) {}
         render();
         view.scrollTop = 0;
         toast('Вы вышли из панели кассира');
@@ -2434,15 +2945,16 @@
     view.scrollTop = 0;
     view.focus({ preventScroll: true });
     state.renderedHash = location.hash;
-    if (state.route.name === 'orders' || state.route.name === 'admin' || state.route.name === 'admin-surveys' || state.route.name === 'reviews') loadOrdersFromApi();
+    syncRouteData();
   }
 
   /* ---------- синхронизация между вкладками одного браузера ---------- */
   window.addEventListener('storage', function (e) {
     if (!e || !e.key) return;
     if (e.key === LS.orders) {
+      if (apiConfigured() && state.route.name === 'admin') return;
       reloadOrders();
-      if (state.route.name === 'admin' || state.route.name === 'orders') {
+      if (state.route.name === 'orders' || (!apiConfigured() && state.route.name === 'admin')) {
         var st = view.scrollTop;
         render();
         view.scrollTop = st;
@@ -2453,6 +2965,13 @@
         var st2 = view.scrollTop;
         render();
         view.scrollTop = st2;
+      }
+    } else if (e.key === LS.surveys && !apiConfigured()) {
+      reloadSurveys();
+      if (state.route.name === 'admin-stats' || state.route.name === 'admin-surveys') {
+        var st3 = view.scrollTop;
+        render();
+        view.scrollTop = st3;
       }
     }
   });
@@ -2474,6 +2993,10 @@
   state.route = parseRoute();
   state.searchOpen = state.route.name === 'menu' && !!String(state.route.params.q || '').trim();
   state.renderedHash = location.hash;
+  reloadOrders();
+  reloadSurveys();
+  reloadReviews();
   render({ animate: true });
+  syncRouteData();
   initVK();
 })();

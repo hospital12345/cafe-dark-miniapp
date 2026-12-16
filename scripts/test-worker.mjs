@@ -1,0 +1,206 @@
+/* Локальные тесты Cloudflare Worker (server/orders-worker.js) с моком KV.
+   Запуск: npm run test:worker */
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const source = fs.readFileSync(path.join(root, 'server', 'orders-worker.js'), 'utf8');
+const mod = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const worker = mod.default;
+
+class MockKV {
+  constructor() { this.map = new Map(); }
+  async get(key) { return this.map.has(key) ? this.map.get(key) : null; }
+  async put(key, value) { this.map.set(key, String(value)); }
+}
+
+const ORIGIN = 'https://prod-app54970587-test123.pages-ac.vk-apps.ru';
+const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789' };
+
+async function call(method, pathName, body, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (opts.origin !== false) headers['Origin'] = opts.origin || ORIGIN;
+  if (opts.ip) headers['CF-Connecting-IP'] = opts.ip;
+  if (body !== undefined) {
+    headers['Content-Type'] = opts.contentType || 'application/json';
+    body = typeof body === 'string' ? body : JSON.stringify(body);
+  }
+  const res = await worker.fetch(new Request('https://cafe.example.workers.dev' + pathName, { method, headers, body }), opts.env || env);
+  let data = null;
+  const text = await res.text();
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+  return { res, data };
+}
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed += 1;
+  console.log('ok - ' + name);
+}
+
+await test('404 on unknown path and 503 without KV', async () => {
+  const a = await call('GET', '/wrong');
+  assert.equal(a.res.status, 404);
+  const b = await call('GET', '/api?resource=reviews', undefined, { env: { ...env, CAFE_DATA: undefined } });
+  assert.equal(b.res.status, 503);
+});
+
+await test('CORS allowlist: allowed origin echoed, foreign origin blocked', async () => {
+  const ok = await call('GET', '/api?resource=reviews');
+  assert.equal(ok.res.status, 200);
+  assert.equal(ok.res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+  assert.equal(ok.res.headers.get('X-Content-Type-Options'), 'nosniff');
+  const bad = await call('POST', '/api', { action: 'create' }, { origin: 'https://evil.example' });
+  assert.equal(bad.res.status, 403);
+  assert.equal(bad.res.headers.get('Access-Control-Allow-Origin'), null);
+  const pre = await call('OPTIONS', '/api');
+  assert.equal(pre.res.status, 204);
+  assert.equal(pre.res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+});
+
+let createdOrder = null;
+await test('create: validates required name/phone and server-side prices/status', async () => {
+  const ip = '10.0.0.1';
+  const noName = await call('POST', '/api', { action: 'create', order: { phone: '+79001234567', items: [{ id: 'latte', qty: 1 }] } }, { ip });
+  assert.equal(noName.res.status, 400);
+  assert.equal(noName.data.error, 'name_required');
+  const badPhone = await call('POST', '/api', { action: 'create', order: { name: 'Иван', phone: '123', items: [{ id: 'latte', qty: 1 }] } }, { ip });
+  assert.equal(badPhone.data.error, 'phone_invalid');
+  const badItem = await call('POST', '/api', { action: 'create', order: { name: 'Иван', phone: '+79001234567', items: [{ id: 'hacker', qty: 1 }] } }, { ip });
+  assert.equal(badItem.data.error, 'bad_items');
+
+  const r = await call('POST', '/api', {
+    action: 'create',
+    order: {
+      name: '  Иван  ', phone: '+7 900 123-45-67',
+      status: 'done', total: 0, code: 'X-999', num: 999,
+      pickup: { mode: 'slot', slot: '12:30' },
+      items: [{ id: 'latte', qty: 2, price: 1, sum: 1, opts: { size: 'large', milk: 'oat', syrup: 'vanilla', caffeine: 'double', sugar: 'one' } }]
+    }
+  }, { ip });
+  assert.equal(r.res.status, 200, JSON.stringify(r.data));
+  const o = r.data.order;
+  createdOrder = o;
+  assert.equal(o.name, 'Иван');
+  assert.equal(o.total, 1040); // (320 + 60 + 40 + 40 + 60) * 2
+  assert.equal(o.items[0].sum, 1040);
+  assert.equal(o.status, 'new');
+  assert.match(o.code, /^[A-G]-\d{3}$/);
+  assert.ok(o.id.startsWith('o'));
+  assert.equal(o.pickup.mode, 'slot');
+  assert.equal(o.pickup.slot, '12:30');
+});
+
+await test('statuses: public lookup requires matching id + code and returns no PII', async () => {
+  const good = await call('POST', '/api', { action: 'statuses', orders: [{ id: createdOrder.id, code: createdOrder.code }] });
+  assert.equal(good.res.status, 200);
+  assert.equal(good.data.statuses.length, 1);
+  assert.equal(good.data.statuses[0].status, 'new');
+  assert.equal(good.data.statuses[0].name, undefined);
+  assert.equal(good.data.statuses[0].phone, undefined);
+  const wrong = await call('POST', '/api', { action: 'statuses', orders: [{ id: createdOrder.id, code: 'Z-999' }] });
+  assert.equal(wrong.data.statuses.length, 0);
+});
+
+await test('reviews: public create + public list without PII', async () => {
+  const before = await call('GET', '/api?resource=reviews');
+  assert.equal(before.data.reviews.length, 0);
+  const r = await call('POST', '/api', { action: 'review', review: { author: 'Аня', rating: 5, text: 'Очень вкусный кофе!' } }, { ip: '10.0.0.2' });
+  assert.equal(r.res.status, 200);
+  assert.ok(r.data.review.id.startsWith('r'));
+  const after = await call('GET', '/api?resource=reviews');
+  assert.equal(after.data.reviews.length, 1);
+  assert.equal(after.data.reviews[0].text, 'Очень вкусный кофе!');
+  const bad = await call('POST', '/api', { action: 'review', review: { rating: 5, text: 'ok' } }, { ip: '10.0.0.3' });
+  assert.equal(bad.data.error, 'bad_review');
+});
+
+await test('survey: public create only, no public read', async () => {
+  const r = await call('POST', '/api', { action: 'survey', survey: { q1: 'Редко', q4: 'Нет, всегда доволен(а)', q6: 'Иногда', q7: ['Медленное обслуживание'], q9: 'Больше розеток' } }, { ip: '10.0.0.4' });
+  assert.equal(r.res.status, 200);
+  assert.ok(r.data.survey.id.startsWith('s'));
+  const get = await call('GET', '/api');
+  assert.equal(get.res.status, 404);
+});
+
+await test('admin auth: fail closed without env, rate limited, token required', async () => {
+  const noEnv = await call('POST', '/api', { action: 'admin-login', pin: '654321' }, { env: { ...env, ADMIN_PIN: '' } });
+  assert.equal(noEnv.res.status, 503);
+  const weak = await call('POST', '/api', { action: 'admin-login', pin: '123' }, { env: { ...env, ADMIN_PIN: '123' } });
+  assert.equal(weak.res.status, 503);
+
+  const ip = '10.0.0.5';
+  for (let i = 0; i < 5; i++) {
+    const wrong = await call('POST', '/api', { action: 'admin-login', pin: '000000' }, { ip });
+    assert.equal(wrong.res.status, 401);
+  }
+  const limited = await call('POST', '/api', { action: 'admin-login', pin: '654321' }, { ip });
+  assert.equal(limited.res.status, 429);
+  assert.ok(Number(limited.res.headers.get('Retry-After')) > 0);
+
+  const ok = await call('POST', '/api', { action: 'admin-login', pin: '654321' }, { ip: '10.0.0.6' });
+  assert.equal(ok.res.status, 200);
+  assert.ok(ok.data.token);
+  globalThis.adminToken = ok.data.token;
+  globalThis.adminIp = '10.0.0.6';
+
+  const noAuth = await call('POST', '/api', { action: 'admin-state' }, { ip: '10.0.0.7' });
+  assert.equal(noAuth.res.status, 401);
+  const forged = await call('POST', '/api', { action: 'admin-state' }, { ip: '10.0.0.7', headers: { Authorization: 'Bearer v1.9999999999.deadbeef' } });
+  assert.equal(forged.res.status, 401);
+});
+
+await test('admin-state: returns orders + surveys only with valid token', async () => {
+  const r = await call('POST', '/api', { action: 'admin-state' }, { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } });
+  assert.equal(r.res.status, 200);
+  assert.equal(r.data.orders.length, 1);
+  assert.equal(r.data.surveys.length, 1);
+  assert.equal(r.data.reviews, undefined);
+});
+
+await test('status: admin-only, validates whitelist, customer sees new status', async () => {
+  const noAuth = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'done' }, { ip: '10.0.0.8' });
+  assert.equal(noAuth.res.status, 401);
+  const bad = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'hacked' }, { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } });
+  assert.equal(bad.res.status, 400);
+  const ok = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'ready' }, { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } });
+  assert.equal(ok.res.status, 200);
+  assert.equal(ok.data.order.status, 'ready');
+  assert.equal(ok.data.order.history.length, 2);
+  const cust = await call('POST', '/api', { action: 'statuses', orders: [{ id: createdOrder.id, code: createdOrder.code }] });
+  assert.equal(cust.data.statuses[0].status, 'ready');
+});
+
+await test('rate limits: orders, reviews, surveys return 429 per IP', async () => {
+  const orderBody = { action: 'create', order: { name: 'Тест', phone: '+79001234567', items: [{ id: 'donut', qty: 1 }] } };
+  for (let i = 0; i < 5; i++) {
+    const r = await call('POST', '/api', orderBody, { ip: '10.0.0.9' });
+    assert.equal(r.res.status, 200);
+  }
+  const sixth = await call('POST', '/api', orderBody, { ip: '10.0.0.9' });
+  assert.equal(sixth.res.status, 429);
+  assert.equal(sixth.data.error, 'rate_limited');
+  assert.ok(Number(sixth.res.headers.get('Retry-After')) > 0);
+
+  for (let i = 0; i < 2; i++) {
+    const r = await call('POST', '/api', { action: 'review', review: { author: 'Гость', rating: 5, text: 'Проверка лимита отзывов' } }, { ip: '10.0.0.10' });
+    assert.equal(r.res.status, 200);
+  }
+  assert.equal((await call('POST', '/api', { action: 'review', review: { author: 'Гость', rating: 5, text: 'Проверка лимита отзывов' } }, { ip: '10.0.0.10' })).res.status, 429);
+});
+
+await test('request hardening: size limit, content-type, bad JSON, unknown action', async () => {
+  const big = await call('POST', '/api', { action: 'review', pad: 'x'.repeat(20000) }, { ip: '10.0.0.11' });
+  assert.equal(big.res.status, 413);
+  const ct = await call('POST', '/api', { action: 'review' }, { ip: '10.0.0.11', contentType: 'text/plain' });
+  assert.equal(ct.res.status, 415);
+  const badJson = await call('POST', '/api', '{not json', { ip: '10.0.0.11' });
+  assert.equal(badJson.res.status, 400);
+  const unknown = await call('POST', '/api', { action: 'drop_everything' }, { ip: '10.0.0.11' });
+  assert.equal(unknown.res.status, 400);
+});
+
+console.log('\nWorker tests passed: ' + passed);

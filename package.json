@@ -5,6 +5,11 @@
   "homepage": "./",
   "scripts": {
     "start": "python -m http.server 8777",
-    "deploy": "npx @vkontakte/vk-miniapps-deploy"
+    "build": "node scripts/build-dist.mjs",
+    "test:worker": "node scripts/test-worker.mjs",
+    "deploy": "node scripts/build-dist.mjs && vk-miniapps-deploy"
+  },
+  "devDependencies": {
+    "@vkontakte/vk-miniapps-deploy": "1.0.4"
   }
 }
