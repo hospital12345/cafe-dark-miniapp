@@ -13,11 +13,11 @@
 
   var LS = {
     cart: 'cafe_dark_cart_v1',
-    fav: 'cafe_dark_fav_v1',
     orders: 'cafe_dark_orders_v1',
     seq: 'cafe_dark_seq_v1',
     prefs: 'cafe_dark_prefs_v1',
-    user: 'cafe_dark_user_v1'
+    user: 'cafe_dark_user_v1',
+    pickup: 'cafe_dark_pickup_v1'
   };
 
   var moneyFmt = new Intl.NumberFormat('ru-RU', {
@@ -29,10 +29,10 @@
   /* ---------- состояние ---------- */
   var state = {
     cart: loadJSON(LS.cart, []),
-    favs: loadJSON(LS.fav, []),
     orders: loadJSON(LS.orders, []),
     prefs: Object.assign({ promos: true, ordersReady: true }, loadJSON(LS.prefs, {})),
     user: loadJSON(LS.user, null),
+    pickup: normalizePickup(loadJSON(LS.pickup, { mode: 'asap', slot: '' })),
     inVK: false,
     route: { name: 'home', params: {} },
     searchOpen: false,
@@ -45,9 +45,9 @@
   };
 
   if (!Array.isArray(state.cart)) state.cart = [];
-  if (!Array.isArray(state.favs)) state.favs = [];
   if (!Array.isArray(state.orders)) state.orders = [];
   normalizeStoredCart();
+  try { localStorage.removeItem('cafe_dark_fav_v1'); } catch (e) {}
 
   /* ---------- утилиты ---------- */
   function loadJSON(key, fallback) {
@@ -88,6 +88,7 @@
   /* ---------- иконки ---------- */
   var ICON_PATHS = {
     home: '<path d="M3.5 10.6 12 3.8l8.5 6.8"/><path d="M5.6 9.4V20h12.8V9.4"/><path d="M9.8 20v-5.2h4.4V20"/>',
+    cup: '<path d="M4.5 9.5h11V14a4.5 4.5 0 0 1-4.5 4.5H9A4.5 4.5 0 0 1 4.5 14V9.5Z"/><path d="M15.5 10.6h1.6a2.4 2.4 0 0 1 0 4.8h-1.6"/><path d="M7.8 4.4c0 .9-.9 1.1-.9 2M11.2 4.4c0 .9-.9 1.1-.9 2"/>',
     heart: '<path d="M12 20.2S4 15.3 4 9.5A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.5c0 5.8-8 10.7-8 10.7Z"/>',
     bag: '<path d="M5.5 8.2h13l-1 11.3h-11L5.5 8.2Z"/><path d="M9 8.2V7a3 3 0 0 1 6 0v1.2"/>',
     user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.9-3.5 3.8-5.4 7.2-5.4s6.3 1.9 7.2 5.4"/>',
@@ -250,6 +251,160 @@
   }
   function removeFromCart(key) { setQty(key, 0); }
   function clearCart() { state.cart = []; saveJSON(LS.cart, state.cart); }
+
+  /* ---------- время самовывоза ---------- */
+  function normalizePickup(p) {
+    if (!p || typeof p !== 'object') return { mode: 'asap', slot: '' };
+    if (p.mode === 'slot' && p.slot) return { mode: 'slot', slot: String(p.slot) };
+    return { mode: 'asap', slot: '' };
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function minsToHHMM(m) { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+  function buildSlots(now) {
+    now = now || new Date();
+    var step = 15, lead = 30;
+    var openM = CFG.workHours.from * 60;
+    var closeM = CFG.workHours.to * 60;
+    var cur = now.getHours() * 60 + now.getMinutes();
+    var start = Math.ceil((cur + lead) / step) * step;
+    var slots = [];
+    if (start <= closeM - step) {
+      for (var m = Math.max(start, openM); m <= closeM - step; m += step) {
+        slots.push({ value: minsToHHMM(m), label: minsToHHMM(m), day: 'today' });
+      }
+    } else {
+      for (var m2 = openM; m2 <= closeM - step; m2 += step) {
+        slots.push({ value: minsToHHMM(m2), label: minsToHHMM(m2), day: 'tomorrow' });
+      }
+    }
+    return slots;
+  }
+  function pickupInfo() {
+    var slots = buildSlots();
+    var p = normalizePickup(state.pickup);
+    if (p.mode === 'slot') {
+      for (var i = 0; i < slots.length; i++) {
+        if (slots[i].value === p.slot) {
+          var dayWord = slots[i].day === 'tomorrow' ? 'завтра' : 'сегодня';
+          return {
+            mode: 'slot', slot: slots[i].value, day: slots[i].day, slots: slots,
+            time: slots[i].value,
+            label: dayWord + ', ' + slots[i].value
+          };
+        }
+      }
+    }
+    return { mode: 'asap', slot: '', day: 'today', slots: slots, time: '', label: 'примерно через 15 минут' };
+  }
+  function pickupOrderInfo() {
+    var info = pickupInfo();
+    var isSlot = info.mode === 'slot';
+    var dayCap = info.day === 'tomorrow' ? 'Завтра' : 'Сегодня';
+    return {
+      mode: info.mode,
+      slot: info.slot,
+      label: isSlot ? info.label : 'примерно через 15 минут',
+      title: isSlot ? dayCap + ', ' + info.slot : 'Самовывоз сейчас, примерно через 15 минут',
+      sheet: isSlot ? info.label : 'сегодня, примерно через 15 минут'
+    };
+  }
+
+  /* ---------- рекомендации «добавить к заказу» ---------- */
+  var POPULAR_IDS = ['latte', 'cheesecake', 'cappuccino', 'tiramisu', 'donut', 'americano', 'medovik', 'flatwhite', 'muffin', 'iced-latte', 'hotchoco', 'bubble'];
+  function getSuggestions(anchorItem, limit) {
+    limit = limit || 4;
+    var inCart = {};
+    var hasCoffee = false, hasDessert = false;
+    state.cart.forEach(function (l) {
+      inCart[l.id] = true;
+      var it = CAFE.getItem(l.id);
+      if (!it) return;
+      if (it.cat === 'desserts') hasDessert = true; else hasCoffee = true;
+    });
+    var catOrder;
+    if (anchorItem) {
+      catOrder = anchorItem.cat === 'desserts' ? ['coffee', 'drinks', 'desserts'] : ['desserts', 'coffee', 'drinks'];
+    } else if (hasCoffee && !hasDessert) {
+      catOrder = ['desserts', 'drinks', 'coffee'];
+    } else if (hasDessert && !hasCoffee) {
+      catOrder = ['coffee', 'drinks', 'desserts'];
+    } else if (hasCoffee && hasDessert) {
+      catOrder = ['drinks', 'desserts', 'coffee'];
+    } else {
+      catOrder = ['coffee', 'desserts', 'drinks'];
+    }
+    function rank(it) {
+      var idx = POPULAR_IDS.indexOf(it.id);
+      return idx < 0 ? 99 : idx;
+    }
+    var out = [];
+    catOrder.forEach(function (cat) {
+      if (out.length >= limit) return;
+      var pool = CAFE.itemsByCategory(cat).slice().sort(function (a, b) { return rank(a) - rank(b); });
+      pool.forEach(function (it) {
+        if (out.length >= limit) return;
+        if (inCart[it.id]) return;
+        if (anchorItem && it.id === anchorItem.id) return;
+        out.push(it);
+      });
+    });
+    return out;
+  }
+  function upsellCardHTML(item) {
+    return '' +
+      '<article class="upsell-card">' +
+        '<a class="upsell-link" href="#/item/' + encodeURIComponent(item.id) + '" aria-label="' + esc(item.name) + ', ' + esc(money(item.price)) + ' — подробнее">' +
+          '<img class="upsell-img" src="assets/img/' + esc(item.thumb || item.img) + '.jpg" width="132" height="96" alt="" loading="lazy">' +
+          '<span class="upsell-name">' + esc(item.name) + '</span>' +
+          '<span class="upsell-price">' + (item.options && item.options.length ? 'от ' : '') + esc(money(item.price)) + '</span>' +
+        '</a>' +
+        '<button type="button" class="upsell-add" data-action="upsell-add" data-id="' + esc(item.id) + '" aria-label="Добавить ' + esc(item.name) + ' в корзину">' + icon('plus') + '</button>' +
+      '</article>';
+  }
+  function upsellHTML(title, subtitle, items) {
+    if (!items || !items.length) return '';
+    return '' +
+      '<section class="upsell" aria-label="' + esc(title) + '">' +
+        '<div class="upsell-head">' +
+          '<h2 class="upsell-title">' + esc(title) + '</h2>' +
+          (subtitle ? '<span class="upsell-sub">' + esc(subtitle) + '</span>' : '') +
+        '</div>' +
+        '<div class="upsell-row">' + items.map(upsellCardHTML).join('') + '</div>' +
+      '</section>';
+  }
+  function pickupHTML() {
+    var info = pickupInfo();
+    var slots = info.slots;
+    var allTomorrow = slots.length > 0 && slots[0].day === 'tomorrow';
+    var chips = slots.map(function (s) {
+      var sel = info.mode === 'slot' && info.slot === s.value;
+      return '<button type="button" class="slot-chip" data-action="pickup-slot" data-slot="' + esc(s.value) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' + esc(s.label) + '</button>';
+    }).join('');
+    var laterMain = info.mode === 'slot'
+      ? (info.day === 'tomorrow' ? 'Заберу завтра в ' : 'Заберу в ') + esc(info.time)
+      : 'Заберу ко времени';
+    var laterSub = info.mode === 'slot' ? (info.day === 'tomorrow' ? 'завтра' : 'сегодня') : 'выбрать время';
+    return '' +
+      '<section class="pickup" aria-label="Когда забрать заказ">' +
+        '<h2 class="pickup-title">Когда забрать</h2>' +
+        '<div class="pickup-modes">' +
+          '<button type="button" class="pickup-mode" data-action="pickup-asap" aria-pressed="' + (info.mode === 'asap' ? 'true' : 'false') + '">' +
+            '<span class="pickup-mode-main">Заберу сразу</span>' +
+            '<span class="pickup-mode-sub">примерно 15 минут</span>' +
+          '</button>' +
+          '<button type="button" class="pickup-mode" data-action="pickup-later" aria-pressed="' + (info.mode === 'slot' ? 'true' : 'false') + '">' +
+            '<span class="pickup-mode-main">' + laterMain + '</span>' +
+            '<span class="pickup-mode-sub">' + laterSub + '</span>' +
+          '</button>' +
+        '</div>' +
+        (info.mode === 'slot'
+          ? '<div class="slots-wrap">' +
+              '<p class="slots-note">' + (allTomorrow ? 'Сегодня уже не успеем — ближайшее время завтра:' : 'Выберите удобное время:') + '</p>' +
+              '<div class="slots" role="group" aria-label="Время самовывоза">' + chips + '</div>' +
+            '</div>'
+          : '') +
+      '</section>';
+  }
 
   /* ---------- VK Bridge ---------- */
   async function initVK() {
@@ -441,7 +596,6 @@
           '</div>' +
         '</div>';
     }
-    var liked = state.favs.indexOf(item.id) >= 0;
     var qty = state.pdpQty;
     var opts = normalizeOpts(item, state.pdpOpts);
     state.pdpOpts = opts;
@@ -450,11 +604,14 @@
     var optsHTML = groups.length
       ? '<div class="pdp-opts" aria-label="Параметры напитка">' + groups.map(function (grp) { return optGroupHTML(item, grp, opts); }).join('') + '</div>'
       : '';
+    var suggestions = getSuggestions(item, 4);
+    var upsell = suggestions.length
+      ? '<div class="pdp-upsell">' + upsellHTML(item.cat === 'desserts' ? 'К десерту' : 'Часто берут вместе', '', suggestions) + '</div>'
+      : '';
     return '' +
       '<div class="screen screen--pdp decor">' +
         '<div class="pdp-top">' +
           '<button type="button" class="glass-btn" data-back data-fallback="#/menu" aria-label="Назад">' + icon('back') + '</button>' +
-          '<button type="button" class="glass-btn' + (liked ? ' is-liked' : '') + '" data-action="like" data-id="' + esc(item.id) + '" aria-pressed="' + (liked ? 'true' : 'false') + '" aria-label="' + (liked ? 'Убрать из избранного' : 'Добавить в избранное') + '">' + icon('heart') + '</button>' +
         '</div>' +
         '<div class="pdp-photo">' +
           '<img src="assets/img/' + esc(item.img) + '.jpg" width="820" height="820" alt="' + esc(item.name) + '" fetchpriority="high">' +
@@ -471,6 +628,7 @@
           '</div>' +
           '<button type="button" class="btn btn-cream btn-block" data-action="add-to-cart" data-id="' + esc(item.id) + '">Добавить в корзину</button>' +
         '</div>' +
+        upsell +
       '</div>';
   }
 
@@ -511,6 +669,7 @@
     var t = totals();
     var hasItems = t.lines.length > 0;
     var right = '<button type="button" class="icon-btn icon-btn--danger" data-action="clear-cart" aria-label="Очистить корзину"' + (hasItems ? '' : ' disabled') + '>' + icon('trash') + '</button>';
+    var suggestions = hasItems ? getSuggestions(null, 4) : [];
 
     if (!hasItems) {
       return '' +
@@ -530,7 +689,9 @@
         topbar({ title: 'Корзина', left: true, back: false, right: right }) +
         '<div class="cart-body">' +
           '<div class="cart-list">' + t.lines.map(function (l, i) { return cartItemHTML(l, i); }).join('') + '</div>' +
+          (suggestions.length ? '<div class="cart-upsell">' + upsellHTML('Добавить к заказу', 'популярное дополнение', suggestions) + '</div>' : '') +
           '<div class="cart-foot">' +
+            pickupHTML() +
             (t.discount > 0 || t.gift ? '<div class="cart-discounts">' + discountRowsHTML(t, '') + '</div>' : '') +
             '<div class="cart-total">' +
               '<span class="cart-total-label">Итого</span>' +
@@ -584,7 +745,6 @@
             '</span>' +
           '</a>' +
         '</div>' +
-        '<p class="promo-foot">Скидка на десерты и кофе в подарок считаются автоматически в корзине. Нажмите на акцию, чтобы открыть нужный раздел меню.</p>' +
       '</div>';
   }
 
@@ -617,9 +777,10 @@
           '<div class="contacts-cta">' +
             '<a class="btn btn-cream" href="' + esc(CFG.vk) + '" target="_blank" rel="noopener noreferrer">' + icon('send') + 'Написать нам</a>' +
           '</div>' +
-          '<a class="map-card" href="' + esc(CFG.mapUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="Открыть адрес на карте: ' + esc(CFG.city + ', ' + CFG.address) + '">' +
-            '<img src="assets/img/map.jpg" width="848" height="428" alt="Карта: кофейня на ул. Малышковской, 4" loading="lazy">' +
-          '</a>' +
+          '<div class="map-wrap">' +
+            '<iframe class="map-frame" src="' + esc(CFG.mapEmbedUrl || '') + '" title="Кофейня «Кофе и десерты» на карте: ' + esc(CFG.city + ', ' + CFG.address) + '" loading="lazy" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>' +
+          '</div>' +
+          '<a class="pill-link map-open" href="' + esc(CFG.mapUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('pin') + 'Открыть в Яндекс Картах</a>' +
         '</div>' +
       '</div>';
   }
@@ -653,7 +814,7 @@
         '<div class="empty">' +
           '<div class="empty-icon">' + icon('bag') + '</div>' +
           '<h2 class="empty-title">Заказов пока нет</h2>' +
-          '<p class="empty-text">Оформите первый заказ — он появится здесь, и номер можно будет показать на кассе.</p>' +
+          '<p class="empty-text">Оформите первый заказ — он появится здесь.</p>' +
           '<a class="btn btn-cream" href="#/menu">В меню</a>' +
         '</div>';
     } else {
@@ -672,6 +833,7 @@
               '<span class="order-status">Оформлен</span>' +
             '</div>' +
             '<div class="order-date">' + esc(formatOrderDate(o.createdAt)) + '</div>' +
+            (o.pickup && o.pickup.label ? '<div class="order-pickup">Самовывоз · ' + esc(o.pickup.label) + '</div>' : '') +
             '<div class="order-lines">' + lines + '</div>' +
             '<div class="order-total"><span>Итого</span><span>' + esc(money(o.total)) + '</span></div>' +
           '</article>';
@@ -687,7 +849,7 @@
   function tabbarHTML(active) {
     var count = cartCount();
     var items = [
-      { id: 'menu', href: '#/menu', label: 'Меню', ico: 'heart' },
+      { id: 'menu', href: '#/menu', label: 'Меню', ico: 'cup' },
       { id: 'cart', href: '#/cart', label: 'Корзина', ico: 'bag', badge: count },
       { id: 'about', href: '#/about', label: 'О нас', ico: 'user' }
     ];
@@ -858,7 +1020,7 @@
     if (t.gift) lines += '<div class="sheet-line"><span>' + esc(t.gift.name) + ' в подарок</span><span>0 ₽</span></div>';
 
     openSheet(
-      sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address)) +
+      sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address) + '<br>Забрать: ' + esc(pickupOrderInfo().sheet)) +
       '<div class="sheet-lines">' + lines + '</div>' +
       '<div class="sheet-total"><span>Итого</span><strong>' + esc(money(t.total)) + '</strong></div>' +
       '<form id="checkout-form" novalidate>' +
@@ -914,6 +1076,7 @@
       discount: t.discount,
       giftName: t.gift ? t.gift.name : '',
       total: t.total,
+      pickup: pickupOrderInfo(),
       status: 'new'
     };
 
@@ -921,6 +1084,8 @@
     if (state.orders.length > 30) state.orders = state.orders.slice(0, 30);
     saveJSON(LS.orders, state.orders);
     clearCart();
+    state.pickup = { mode: 'asap', slot: '' };
+    saveJSON(LS.pickup, state.pickup);
     render();
     haptic('medium');
 
@@ -938,11 +1103,15 @@
   }
 
   function openSuccess(order) {
+    var p = order.pickup || null;
+    var when = !p ? '' : (p.mode === 'slot'
+      ? 'Забрать ' + p.label + '. '
+      : 'Приготовим примерно через 15 минут. ');
     openSheet(
       '<div class="success">' +
         '<div class="success-ico">' + icon('check') + '</div>' +
         '<h2 id="sheet-title" class="sheet-title">Заказ №' + esc(order.num) + ' оформлен</h2>' +
-        '<p class="sheet-sub">Покажите номер на кассе — мы приготовим всё к вашему приходу. Сумма к оплате: ' + esc(money(order.total)) + '.</p>' +
+        '<p class="sheet-sub">' + esc(when) + 'Покажите номер на кассе. Сумма к оплате: ' + esc(money(order.total)) + '.</p>' +
         '<div class="sheet-actions">' +
           '<button type="button" class="btn btn-cream btn-block" data-action="success-orders" data-autofocus>Мои заказы</button>' +
           '<button type="button" class="sheet-cancel" data-action="success-menu">Вернуться в меню</button>' +
@@ -958,17 +1127,10 @@
       rows += '<div class="kv-row"><span>Имя</span><span>' + esc(name) + '</span></div>';
     }
     rows += '<div class="kv-row"><span>Заказов оформлено</span><span>' + state.orders.length + '</span></div>';
-    rows += '<div class="kv-row"><span>В избранном</span><span>' + state.favs.length + '</span></div>';
-    var note = state.user
-      ? 'Имя и фото подтягиваются из вашего профиля ВКонтакте.'
-      : (state.inVK
-        ? 'Не удалось загрузить профиль ВКонтакте. Попробуйте открыть окно ещё раз.'
-        : 'Вы открываете приложение вне ВКонтакте. Внутри VK здесь появятся ваше имя и фото.');
 
     openSheet(
       sheetHeader('Мой профиль', '') +
       '<div class="kv-list">' + rows + '</div>' +
-      '<p class="sheet-note">' + esc(note) + '</p>' +
       '<div class="sheet-actions"><button type="button" class="btn btn-ghost btn-block" data-close-sheet data-autofocus>Закрыть</button></div>'
     );
   }
@@ -986,7 +1148,6 @@
           '<button type="button" class="switch" role="switch" aria-checked="' + (state.prefs.ordersReady ? 'true' : 'false') + '" aria-labelledby="pref-orders-label" data-action="toggle-pref" data-pref="ordersReady"></button>' +
         '</div>' +
       '</div>' +
-      '<p class="sheet-note">Настройки сохраняются в приложении. Рассылку делает сообщество ВКонтакте.</p>' +
       '<div class="sheet-actions"><button type="button" class="btn btn-ghost btn-block" data-close-sheet>Готово</button></div>'
     );
   }
@@ -996,7 +1157,6 @@
       sheetHeader('О приложении', '') +
       '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — мини-приложение кофейни в Костроме. Собирайте заказ в меню, следите за акциями и забирайте кофе без очереди.</p>' +
       '<div class="kv-list">' +
-        '<div class="kv-row"><span>Версия</span><span>1.0</span></div>' +
         '<div class="kv-row"><span>Город</span><span>' + esc(CFG.city) + '</span></div>' +
         '<div class="kv-row"><span>Адрес</span><span>' + esc(CFG.address) + '</span></div>' +
       '</div>' +
@@ -1010,7 +1170,7 @@
 
   function openLogoutSheet() {
     openSheet(
-      sheetHeader('Выйти из профиля?', 'Имя из ВКонтакте будет скрыто до следующего входа. Заказы и избранное на этом устройстве сохранятся.') +
+      sheetHeader('Выйти из профиля?', 'Имя из ВКонтакте будет скрыто до следующего входа. Заказы на этом устройстве сохранятся.') +
       '<div class="sheet-actions">' +
         '<button type="button" class="btn btn-cream btn-block" data-action="logout-confirm" data-autofocus>Выйти</button>' +
         '<button type="button" class="sheet-cancel" data-close-sheet>Остаться</button>' +
@@ -1089,17 +1249,66 @@
     var action = el.getAttribute('data-action');
 
     switch (action) {
-      case 'like': {
-        var lid = el.getAttribute('data-id');
-        var idx = state.favs.indexOf(lid);
-        var nowLiked = idx < 0;
-        if (nowLiked) state.favs.push(lid); else state.favs.splice(idx, 1);
-        saveJSON(LS.fav, state.favs);
-        el.classList.toggle('is-liked', nowLiked);
-        el.setAttribute('aria-pressed', nowLiked ? 'true' : 'false');
-        el.setAttribute('aria-label', nowLiked ? 'Убрать из избранного' : 'Добавить в избранное');
+      case 'upsell-add': {
+        var uid = el.getAttribute('data-id');
+        var uitem = CAFE.getItem(uid);
+        if (!uitem) return;
+        addToCart(uid, 1);
         haptic('light');
-        toast(nowLiked ? 'Добавлено в избранное' : 'Убрано из избранного');
+        renderTabbar();
+        if (state.route.name === 'cart') {
+          var ust = view.scrollTop;
+          render();
+          view.scrollTop = ust;
+          var nextUp = view.querySelector('.cart-item .cart-name') || view.querySelector('.upsell-add') || document.getElementById('view');
+          if (nextUp && nextUp.focus) nextUp.focus({ preventScroll: true });
+          toast(uitem.name + ' — добавлено в корзину');
+        } else {
+          restartAnimation(el, 'is-bumped');
+          toast(uitem.name + ' — добавлено к заказу');
+        }
+        break;
+      }
+      case 'pickup-asap': {
+        state.pickup = { mode: 'asap', slot: '' };
+        saveJSON(LS.pickup, state.pickup);
+        haptic('light');
+        var pst = view.scrollTop;
+        render();
+        view.scrollTop = pst;
+        var pa = view.querySelector('[data-action="pickup-asap"]');
+        if (pa) pa.focus({ preventScroll: true });
+        break;
+      }
+      case 'pickup-later': {
+        var pslots = buildSlots();
+        if (!pslots.length) return;
+        var chosen = '';
+        if (state.pickup.mode === 'slot') {
+          for (var pj = 0; pj < pslots.length; pj++) if (pslots[pj].value === state.pickup.slot) chosen = state.pickup.slot;
+        }
+        if (!chosen) chosen = pslots[0].value;
+        state.pickup = { mode: 'slot', slot: chosen };
+        saveJSON(LS.pickup, state.pickup);
+        haptic('light');
+        var pst2 = view.scrollTop;
+        render();
+        view.scrollTop = pst2;
+        var pl = view.querySelector('[data-action="pickup-later"]');
+        if (pl) pl.focus({ preventScroll: true });
+        break;
+      }
+      case 'pickup-slot': {
+        var slotVal = el.getAttribute('data-slot');
+        if (!slotVal) return;
+        state.pickup = { mode: 'slot', slot: slotVal };
+        saveJSON(LS.pickup, state.pickup);
+        haptic('light');
+        var pst3 = view.scrollTop;
+        render();
+        view.scrollTop = pst3;
+        var ps = view.querySelector('[data-action="pickup-slot"][data-slot="' + slotVal + '"]');
+        if (ps) ps.focus({ preventScroll: true });
         break;
       }
       case 'add-to-cart': {
