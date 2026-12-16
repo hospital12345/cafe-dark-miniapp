@@ -1,0 +1,10 @@
+{
+  "name": "cafe-dark-miniapp",
+  "version": "1.0.0",
+  "private": true,
+  "homepage": "./",
+  "scripts": {
+    "start": "python -m http.server 8777",
+    "deploy": "npx @vkontakte/vk-miniapps-deploy"
+  }
+}

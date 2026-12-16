@@ -30,7 +30,7 @@
   var state = {
     cart: loadJSON(LS.cart, []),
     orders: loadJSON(LS.orders, []),
-    prefs: Object.assign({ promos: true, ordersReady: true }, loadJSON(LS.prefs, {})),
+    prefs: Object.assign({ news: true, ordersReady: true }, loadJSON(LS.prefs, {})),
     user: loadJSON(LS.user, null),
     pickup: normalizePickup(loadJSON(LS.pickup, { mode: 'asap', slot: '' })),
     inVK: false,
@@ -103,7 +103,6 @@
     send: '<path d="M20.5 4 3.8 10.4l6 2.5 2.6 6L20.5 4Z"/><path d="m9.8 12.9 4.5-4.5"/>',
     bell: '<path d="M6.2 16.8V11a5.8 5.8 0 0 1 11.6 0v5.8l1.6 1.9H4.6l1.6-1.9Z"/><path d="M10 20.4a2.2 2.2 0 0 0 4 0"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2"/><circle cx="12" cy="7.7" r="1" fill="currentColor" stroke="none"/>',
-    percent: '<path d="M6 18 18 6"/><circle cx="7.6" cy="7.6" r="2.3"/><circle cx="16.4" cy="16.4" r="2.3"/>',
     close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     phone: '<path d="M6.8 4.2h2.9l1.4 3.9-2 1.5a11.5 11.5 0 0 0 5.3 5.3l1.5-2 3.9 1.4v2.9a1.6 1.6 0 0 1-1.8 1.6C10.4 18.1 5.9 13.6 5.2 6a1.6 1.6 0 0 1 1.6-1.8Z"/>'
@@ -219,15 +218,9 @@
   }
   function totals() {
     var lines = cartLines();
-    var subtotal = 0, dessertSubtotal = 0;
-    lines.forEach(function (l) {
-      subtotal += l.sum;
-      if (l.item.cat === 'desserts') dessertSubtotal += l.sum;
-    });
-    var discount = Math.round(dessertSubtotal * CFG.promo.dessertDiscount);
-    var total = subtotal - discount;
-    var gift = (subtotal > 0 && subtotal >= CFG.promo.giftFrom) ? CAFE.getItem(CFG.promo.giftItemId) : null;
-    return { lines: lines, subtotal: subtotal, discount: discount, total: total, gift: gift };
+    var subtotal = 0;
+    lines.forEach(function (l) { subtotal += l.sum; });
+    return { lines: lines, subtotal: subtotal, total: subtotal };
   }
   function addToCart(id, qty, opts) {
     var item = CAFE.getItem(id);
@@ -451,7 +444,7 @@
   }
 
   /* ---------- роутинг ---------- */
-  var KNOWN = ['home', 'menu', 'item', 'cart', 'about', 'promos', 'contacts', 'profile', 'orders'];
+  var KNOWN = ['home', 'menu', 'item', 'cart', 'about', 'contacts', 'profile', 'orders'];
   function parseRoute() {
     var raw = location.hash.replace(/^#\/?/, '');
     var qi = raw.indexOf('?');
@@ -490,7 +483,6 @@
         '<div class="home-bg" aria-hidden="true"></div>' +
         '<div class="home-steam" aria-hidden="true"></div>' +
         '<div class="home-top">' +
-          '<button type="button" class="glass-btn" data-nav="#/promos" aria-label="Акции кофейни">' + icon('percent') + '</button>' +
           '<button type="button" class="glass-btn" data-nav="#/profile" aria-label="Профиль">' + icon('user') + '</button>' +
         '</div>' +
         '<div class="home-brand">' +
@@ -654,17 +646,6 @@
       '</article>';
   }
 
-  function discountRowsHTML(t, cls) {
-    var out = '';
-    if (t.discount > 0) {
-      out += '<div class="' + cls + ' cart-discount"><span>Скидка на десерты −' + Math.round(CFG.promo.dessertDiscount * 100) + '%</span><span>−' + esc(money(t.discount)) + '</span></div>';
-    }
-    if (t.gift) {
-      out += '<div class="' + cls + ' cart-discount cart-discount--gift"><span>' + esc(t.gift.name) + ' в подарок</span><span>0 ₽</span></div>';
-    }
-    return out;
-  }
-
   function cartHTML() {
     var t = totals();
     var hasItems = t.lines.length > 0;
@@ -692,7 +673,6 @@
           (suggestions.length ? '<div class="cart-upsell">' + upsellHTML('Добавить к заказу', 'популярное дополнение', suggestions) + '</div>' : '') +
           '<div class="cart-foot">' +
             pickupHTML() +
-            (t.discount > 0 || t.gift ? '<div class="cart-discounts">' + discountRowsHTML(t, '') + '</div>' : '') +
             '<div class="cart-total">' +
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
@@ -715,35 +695,8 @@
           '<p class="about-lead">Небольшая кофейня с большой любовью к кофе, десертам и уюту.</p>' +
           '<p class="about-thanks">Спасибо, что вы с нами ' + icon('heart') + '</p>' +
           '<div class="about-links">' +
-            '<a class="pill-link" href="#/promos">' + icon('percent') + 'Акции</a>' +
             '<a class="pill-link" href="#/contacts">' + icon('pin') + 'Контакты</a>' +
           '</div>' +
-        '</div>' +
-      '</div>';
-  }
-
-  function promosHTML() {
-    var d = Math.round(CFG.promo.dessertDiscount * 100);
-    return '' +
-      '<div class="screen screen--promos decor">' +
-        topbar({ title: 'Акции', left: true, fallback: '#/home' }) +
-        '<div class="promo-list">' +
-          '<a class="promo-card promo-card--cake" style="--i:0" href="#/menu?cat=desserts" aria-label="Скидка ' + d + '% на десерты до конца недели — открыть десерты">' +
-            '<img class="promo-img" src="assets/img/promo-cake.jpg" width="640" height="722" alt="" loading="lazy">' +
-            '<span class="promo-shade"></span>' +
-            '<span class="promo-text">' +
-              '<span class="promo-big">−' + d + '%</span>' +
-              '<span class="promo-note">на десерты<br>до конца недели</span>' +
-            '</span>' +
-          '</a>' +
-          '<a class="promo-card promo-card--cup" style="--i:1" href="#/menu?cat=coffee" aria-label="Кофе в подарок при заказе от ' + CFG.promo.giftFrom + ' рублей — открыть кофе">' +
-            '<img class="promo-img" src="assets/img/promo-cup.jpg" width="620" height="738" alt="" loading="lazy">' +
-            '<span class="promo-shade"></span>' +
-            '<span class="promo-text">' +
-              '<span class="promo-title">Кофе<br>в подарок</span>' +
-              '<span class="promo-note">при заказе<br>от ' + CFG.promo.giftFrom + ' ₽</span>' +
-            '</span>' +
-          '</a>' +
         '</div>' +
       '</div>';
   }
@@ -824,8 +777,6 @@
             (it.opts ? '<small class="line-opts">' + esc(it.opts) + '</small>' : '') +
             '</span><span>' + esc(money(it.sum)) + '</span></div>';
         }).join('');
-        if (o.giftName) lines += '<div class="order-line"><span>' + esc(o.giftName) + ' в подарок</span><span>0 ₽</span></div>';
-        if (o.discount > 0) lines += '<div class="order-line"><span>Скидка на десерты</span><span>−' + esc(money(o.discount)) + '</span></div>';
         return '' +
           '<article class="order-card">' +
             '<div class="order-head">' +
@@ -894,9 +845,6 @@
         break;
       case 'about':
         html = aboutHTML(); title = 'О нас — ' + CFG.name; showTabs = true; activeTab = 'about';
-        break;
-      case 'promos':
-        html = promosHTML(); title = 'Акции — ' + CFG.name;
         break;
       case 'contacts':
         html = contactsHTML(); title = 'Контакты — ' + CFG.name;
@@ -1016,9 +964,6 @@
         (l.label ? '<small class="line-opts">' + esc(l.label) + '</small>' : '') +
         '</span><span>' + esc(money(l.sum)) + '</span></div>';
     }).join('');
-    if (t.discount > 0) lines += '<div class="sheet-line sheet-line--discount"><span>Скидка на десерты −' + Math.round(CFG.promo.dessertDiscount * 100) + '%</span><span>−' + esc(money(t.discount)) + '</span></div>';
-    if (t.gift) lines += '<div class="sheet-line"><span>' + esc(t.gift.name) + ' в подарок</span><span>0 ₽</span></div>';
-
     openSheet(
       sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address) + '<br>Забрать: ' + esc(pickupOrderInfo().sheet)) +
       '<div class="sheet-lines">' + lines + '</div>' +
@@ -1073,8 +1018,6 @@
       name: (nameEl.value || '').trim().slice(0, 60),
       phone: phone.slice(0, 20),
       items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, opts: l.label, qty: l.qty, price: l.price, sum: l.sum }; }),
-      discount: t.discount,
-      giftName: t.gift ? t.gift.name : '',
       total: t.total,
       pickup: pickupOrderInfo(),
       status: 'new'
@@ -1140,8 +1083,8 @@
       sheetHeader('Уведомления', 'Выберите, о чём писать вам в сообщениях сообщества.') +
       '<div style="margin-top:10px">' +
         '<div class="switch-row">' +
-          '<div class="switch-text"><b id="pref-promos-label">Акции и скидки</b><small>Новые предложения и подарки кофейни.</small></div>' +
-          '<button type="button" class="switch" role="switch" aria-checked="' + (state.prefs.promos ? 'true' : 'false') + '" aria-labelledby="pref-promos-label" data-action="toggle-pref" data-pref="promos" data-autofocus></button>' +
+          '<div class="switch-text"><b id="pref-news-label">Новинки</b><small>Сезонные напитки и десерты.</small></div>' +
+          '<button type="button" class="switch" role="switch" aria-checked="' + (state.prefs.news ? 'true' : 'false') + '" aria-labelledby="pref-news-label" data-action="toggle-pref" data-pref="news" data-autofocus></button>' +
         '</div>' +
         '<div class="switch-row">' +
           '<div class="switch-text"><b id="pref-orders-label">Статус заказа</b><small>Когда заказ готов к выдаче.</small></div>' +
@@ -1155,14 +1098,13 @@
   function openAboutAppSheet() {
     openSheet(
       sheetHeader('О приложении', '') +
-      '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — мини-приложение кофейни в Костроме. Собирайте заказ в меню, следите за акциями и забирайте кофе без очереди.</p>' +
+      '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — мини-приложение кофейни в Костроме. Собирайте заказ в меню и забирайте кофе без очереди.</p>' +
       '<div class="kv-list">' +
         '<div class="kv-row"><span>Город</span><span>' + esc(CFG.city) + '</span></div>' +
         '<div class="kv-row"><span>Адрес</span><span>' + esc(CFG.address) + '</span></div>' +
       '</div>' +
       '<div class="sheet-actions">' +
-        '<a class="btn btn-cream btn-block" href="#/promos">Акции</a>' +
-        '<a class="btn btn-ghost btn-block" href="#/contacts">Контакты</a>' +
+        '<a class="btn btn-cream btn-block" href="#/contacts">Контакты</a>' +
       '</div>' +
       '<p class="sheet-note" style="text-align:center">Спасибо, что вы с нами ♡</p>'
     );

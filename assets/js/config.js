@@ -14,13 +14,6 @@ window.CAFE_CONFIG = {
   workHours: { from: 9, to: 21 },
   workHoursLabel: 'с 09:00 до 21:00',
 
-  /* Акции */
-  promo: {
-    dessertDiscount: 0.2,      // −20% на десерты
-    giftFrom: 600,             // кофе в подарок при заказе от 600 ₽
-    giftItemId: 'americano'    // какое кофе дарим
-  },
-
   /* Необязательно: URL вебхука (Cloudflare Worker / Make / n8n),
      куда дублировать каждый заказ в JSON. Пусто — заказ остаётся на устройстве. */
   orderWebhookUrl: '',
