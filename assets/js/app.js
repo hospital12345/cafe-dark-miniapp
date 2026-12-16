@@ -18,7 +18,8 @@
     prefs: 'cafe_dark_prefs_v1',
     user: 'cafe_dark_user_v1',
     pickup: 'cafe_dark_pickup_v1',
-    surveys: 'cafe_dark_surveys_v1'
+    surveys: 'cafe_dark_surveys_v1',
+    adminSound: 'cafe_dark_admin_sound_v1'
   };
 
   var moneyFmt = new Intl.NumberFormat('ru-RU', {
@@ -52,6 +53,10 @@
     adminSurveys: [],
     adminFilter: 'active',
     adminSearch: '',
+    adminOrdersLoaded: false,
+    adminLoading: false,
+    adminDataSig: '',
+    adminSound: loadJSON(LS.adminSound, true) !== false,
     surveySending: false,
     checkoutSending: false
   };
@@ -312,13 +317,111 @@
   }
   function rerenderKeepScroll(routes) {
     if (routes.indexOf(state.route.name) < 0) return;
+    var activeId = document.activeElement && document.activeElement.id ? document.activeElement.id : '';
+    var selStart = null, selEnd = null;
+    if (activeId === 'admin-search') {
+      try {
+        selStart = document.activeElement.selectionStart;
+        selEnd = document.activeElement.selectionEnd;
+      } catch (e) {}
+    }
     var st = view.scrollTop;
     render();
     view.scrollTop = st;
+    if (activeId) {
+      var el = document.getElementById(activeId);
+      if (el && el.focus) {
+        el.focus({ preventScroll: true });
+        if (selStart != null && el.setSelectionRange) {
+          try { el.setSelectionRange(selStart, selEnd); } catch (e) {}
+        }
+      }
+    }
+  }
+  /* ---------- динамические объявления новых заказов ---------- */
+  var adminAudioCtx = null;
+  var pollTimer = null;
+  function unlockAnnouncements() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!adminAudioCtx) adminAudioCtx = new AC();
+        if (adminAudioCtx.state === 'suspended') adminAudioCtx.resume();
+      }
+    } catch (e) {}
+    try { if (window.speechSynthesis && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices(); } catch (e) {}
+  }
+  function playChime() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!adminAudioCtx) adminAudioCtx = new AC();
+    if (adminAudioCtx.state === 'suspended') adminAudioCtx.resume();
+    var t0 = adminAudioCtx.currentTime;
+    [880, 1174.66].forEach(function (freq, idx) {
+      var osc = adminAudioCtx.createOscillator();
+      var gain = adminAudioCtx.createGain();
+      var start = t0 + idx * 0.17;
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.2, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
+      osc.connect(gain);
+      gain.connect(adminAudioCtx.destination);
+      osc.start(start);
+      osc.stop(start + 0.42);
+    });
+  }
+  function announceNewOrders(orders) {
+    if (!orders || !orders.length) return;
+    var codes = orders.map(orderCode);
+    var text = orders.length === 1 ? ('Новый заказ ' + codes[0]) : ('Новые заказы: ' + codes.join(', '));
+    toast(text);
+    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
+    if (!state.adminSound) return;
+    try { playChime(); } catch (e) {}
+    try {
+      if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+        var u = new window.SpeechSynthesisUtterance(text);
+        u.lang = 'ru-RU';
+        u.rate = 1;
+        u.pitch = 1;
+        var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+        for (var i = 0; i < voices.length; i++) {
+          if (voices[i].lang && voices[i].lang.toLowerCase().indexOf('ru') === 0) { u.voice = voices[i]; break; }
+        }
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(u);
+      }
+    } catch (e) {}
+  }
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+  function startPolling(name) {
+    stopPolling();
+    if (!apiConfigured() || document.hidden) return;
+    if (name === 'admin' && state.adminAuthed && state.adminToken) {
+      pollTimer = setInterval(function () {
+        if (document.hidden || state.route.name !== 'admin' || !state.adminAuthed || !state.adminToken) return;
+        loadAdminState();
+      }, 4000);
+    } else if (name === 'orders') {
+      pollTimer = setInterval(function () {
+        if (document.hidden || state.route.name !== 'orders') return;
+        loadCustomerStatuses();
+      }, 8000);
+    }
   }
   function adminSessionExpired() {
     state.adminToken = '';
     state.adminAuthed = false;
+    state.adminOrders = [];
+    state.adminSurveys = [];
+    state.adminOrdersLoaded = false;
+    state.adminLoading = false;
+    state.adminDataSig = '';
+    stopPolling();
     try {
       sessionStorage.removeItem('cafe_admin_token');
       sessionStorage.removeItem('cafe_admin_ok');
@@ -331,16 +434,37 @@
   }
   function adminOrderList() { return apiConfigured() ? state.adminOrders : state.orders; }
   function adminSurveyList() { return apiConfigured() ? state.adminSurveys : state.surveys; }
-  function loadAdminState() {
+  function loadAdminState(opts) {
+    opts = opts || {};
     if (!apiConfigured() || !state.adminToken) return Promise.resolve();
+    if (state.adminLoading) return Promise.resolve();
+    state.adminLoading = true;
     return apiRequest({ action: 'admin-state' }).then(function (data) {
+      state.adminLoading = false;
       if (!data) return;
-      state.adminOrders = (Array.isArray(data.orders) ? data.orders : []).map(sanitizeOrder).filter(Boolean)
+      var prev = {};
+      var hadBaseline = state.adminOrdersLoaded;
+      state.adminOrders.forEach(function (o) { if (o && o.id) prev[o.id] = true; });
+      var orders = (Array.isArray(data.orders) ? data.orders : []).map(sanitizeOrder).filter(Boolean)
         .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-      state.adminSurveys = (Array.isArray(data.surveys) ? data.surveys : []).map(sanitizeSurvey).filter(Boolean)
+      var fresh = [];
+      if (hadBaseline) {
+        orders.forEach(function (o) {
+          if (!prev[o.id] && orderStatus(o) === 'new') fresh.push(o);
+        });
+      }
+      var surveys = (Array.isArray(data.surveys) ? data.surveys : []).map(sanitizeSurvey).filter(Boolean)
         .sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
-      rerenderKeepScroll(['admin', 'admin-stats', 'admin-surveys']);
+      var sig = JSON.stringify([orders, surveys]);
+      var changed = !hadBaseline || sig !== state.adminDataSig || opts.force;
+      state.adminOrders = orders;
+      state.adminOrdersLoaded = true;
+      state.adminSurveys = surveys;
+      state.adminDataSig = sig;
+      if (changed) rerenderKeepScroll(['admin', 'admin-stats', 'admin-surveys']);
+      if (fresh.length) announceNewOrders(fresh);
     }).catch(function (err) {
+      state.adminLoading = false;
       if (err && (err.status === 401 || err.code === 'unauthorized')) adminSessionExpired();
     });
   }
@@ -374,14 +498,30 @@
   }
   function syncRouteData() {
     var name = state.route.name;
-    if (name === 'orders') loadCustomerStatuses();
-    else if (name === 'admin' || name === 'admin-stats' || name === 'admin-surveys') {
+    if (name === 'orders') {
+      loadCustomerStatuses();
+      startPolling('orders');
+    } else if (name === 'admin') {
+      if (apiConfigured()) {
+        if (state.adminToken) {
+          loadAdminState();
+          startPolling('admin');
+        }
+      } else {
+        reloadOrders();
+        reloadSurveys();
+        stopPolling();
+      }
+    } else if (name === 'admin-stats' || name === 'admin-surveys') {
       if (apiConfigured()) {
         if (state.adminToken) loadAdminState();
       } else {
         reloadOrders();
         reloadSurveys();
       }
+      stopPolling();
+    } else {
+      stopPolling();
     }
   }
 
@@ -1325,6 +1465,7 @@
       '</button>';
     }).join('');
     return '<div class="admin-keys-row">' + keys + '</div>' +
+      '<button type="button" class="admin-key admin-key--sound ' + (state.adminSound ? 'is-on' : 'is-off') + '" data-action="admin-toggle-sound" aria-pressed="' + (state.adminSound ? 'true' : 'false') + '" aria-label="' + (state.adminSound ? 'Выключить звук объявлений' : 'Включить звук объявлений') + '" title="Объявления новых заказов">' + icon('bell') + '</button>' +
       '<button type="button" class="admin-key admin-key--refresh" data-action="admin-refresh" aria-label="Обновить список заказов">' + icon('refresh') + '</button>';
   }
   function adminSummaryHTML() {
@@ -1885,6 +2026,12 @@
     function succeed(token) {
       state.adminToken = token || '';
       state.adminAuthed = true;
+      state.adminOrders = [];
+      state.adminSurveys = [];
+      state.adminOrdersLoaded = false;
+      state.adminLoading = false;
+      state.adminDataSig = '';
+      unlockAnnouncements();
       try {
         sessionStorage.setItem('cafe_admin_ok', '1');
         if (token) sessionStorage.setItem('cafe_admin_token', token);
@@ -1893,7 +2040,10 @@
       haptic('medium');
       render();
       view.scrollTop = 0;
-      if (apiConfigured()) loadAdminState();
+      if (apiConfigured()) {
+        loadAdminState();
+        if (state.route.name === 'admin') startPolling('admin');
+      }
     }
 
     err.hidden = true;
@@ -2551,7 +2701,7 @@
         var onStats = state.route.name === 'admin-stats' || state.route.name === 'admin-surveys';
         if (apiConfigured()) {
           if (!state.adminToken) { adminSessionExpired(); break; }
-          loadAdminState().then(function () {
+          loadAdminState({ force: true }).then(function () {
             toast(onStats ? 'Статистика обновлена' : 'Список заказов обновлён');
           });
         } else {
@@ -2564,11 +2714,30 @@
         haptic('light');
         break;
       }
+      case 'admin-toggle-sound': {
+        state.adminSound = !state.adminSound;
+        saveJSON(LS.adminSound, state.adminSound);
+        haptic('light');
+        var keysBox = document.getElementById('admin-keys');
+        if (keysBox) keysBox.innerHTML = adminKeysHTML();
+        if (state.adminSound) {
+          unlockAnnouncements();
+          try { playChime(); } catch (e) {}
+        }
+        toast(state.adminSound ? 'Звук объявлений включён' : 'Звук объявлений выключен');
+        var soundBtn = document.querySelector('[data-action="admin-toggle-sound"]');
+        if (soundBtn) soundBtn.focus({ preventScroll: true });
+        break;
+      }
       case 'admin-logout': {
+        stopPolling();
         state.adminAuthed = false;
         state.adminToken = '';
         state.adminOrders = [];
         state.adminSurveys = [];
+        state.adminOrdersLoaded = false;
+        state.adminLoading = false;
+        state.adminDataSig = '';
         state.adminFilter = 'active';
         state.adminSearch = '';
         try {
@@ -2670,6 +2839,7 @@
 
   function handleRouteChange() {
     if (location.hash === state.renderedHash) return;
+    stopPolling();
     closeSheet();
     if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
     toastEl.classList.remove('is-visible');
@@ -2714,6 +2884,16 @@
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('popstate', handleRouteChange);
   window.addEventListener('hashchange', handleRouteChange);
+  document.addEventListener('pointerdown', unlockAnnouncements, { once: true, passive: true });
+  document.addEventListener('keydown', unlockAnnouncements, { once: true });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken) loadAdminState();
+    else if (state.route.name === 'orders' && apiConfigured()) loadCustomerStatuses();
+    if ((state.route.name === 'admin' || state.route.name === 'orders') && apiConfigured() && !pollTimer) {
+      startPolling(state.route.name);
+    }
+  });
 
   var initialHash = location.hash;
   if (!initialHash) {

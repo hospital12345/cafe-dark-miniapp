@@ -2320,6 +2320,10 @@ a.contact-main:hover { text-decoration: underline; text-underline-offset: 3px; }
 .admin-key.is-active .admin-key-count { background: rgba(30, 24, 17, 0.16); color: var(--ink); }
 .admin-key--refresh { width: 40px; padding: 0; flex: none; }
 .admin-key--refresh svg { width: 18px; height: 18px; }
+.admin-key--sound { width: 40px; padding: 0; flex: none; }
+.admin-key--sound svg { width: 18px; height: 18px; }
+.admin-key--sound.is-on { color: var(--cream-hi); border-color: rgba(228, 212, 188, 0.34); }
+.admin-key--sound.is-off { opacity: 0.5; }
 .status-options { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .status-option {
   display: flex;
