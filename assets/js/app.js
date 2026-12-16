@@ -41,7 +41,8 @@
     pdpOpts: {},
     lastFocus: null,
     toastTimer: null,
-    sheetTimer: null
+    sheetTimer: null,
+    renderedHash: ''
   };
 
   if (!Array.isArray(state.cart)) state.cart = [];
@@ -459,12 +460,24 @@
     return { name: name, params: params };
   }
   function navigate(hash) {
-    if (location.hash === hash) return;
-    location.hash = hash;
+    if (!hash || location.hash === hash) return;
+    var st = history.state;
+    var depth = st && st.cafeApp ? (st.depth || 0) + 1 : 1;
+    try {
+      history.pushState({ cafeApp: true, depth: depth }, '', hash);
+      handleRouteChange();
+    } catch (e) {
+      location.hash = hash;
+    }
   }
   function goBack(fallback) {
-    if (history.length > 1) history.back();
+    var st = history.state;
+    if (st && st.cafeApp && st.depth > 0) history.back();
     else navigate(fallback || '#/home');
+  }
+  function replaceUrl(hash) {
+    try { history.replaceState(history.state, '', hash); } catch (e) {}
+    state.renderedHash = location.hash;
   }
 
   /* ---------- экраны ---------- */
@@ -1142,6 +1155,29 @@
     }
     if (!sheetOpen() && e.target.classList && e.target.classList.contains('sheet-backdrop')) return;
 
+    /* внутренние ссылки ведём через pushState — чтобы iOS-контейнер VK
+       не воспринимал переход как новую навигацию и не открывал Safari */
+    var link = e.target.closest ? e.target.closest('a[href]') : null;
+    if (link) {
+      var href = link.getAttribute('href') || '';
+      if (href.indexOf('#/') === 0) {
+        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+          e.preventDefault();
+          navigate(href);
+          return;
+        }
+      } else if (/^https?:\/\//i.test(href) && state.inVK && window.vkBridge && link.target === '_blank') {
+        e.preventDefault();
+        try {
+          var pr = window.vkBridge.send('VKWebAppOpenURL', { url: href });
+          if (pr && pr.catch) pr.catch(function () { window.open(href, '_blank', 'noopener'); });
+        } catch (err) {
+          window.open(href, '_blank', 'noopener');
+        }
+        return;
+      }
+    }
+
     /* назад */
     if ((el = e.target.closest('[data-back]'))) {
       goBack(el.getAttribute('data-fallback') || '#/home');
@@ -1269,14 +1305,14 @@
         var params = state.route.params;
         if (!state.searchOpen) {
           delete params.q;
-          history.replaceState(null, '', '#/menu?cat=' + encodeURIComponent(params.cat || 'coffee'));
+          replaceUrl('#/menu?cat=' + encodeURIComponent(params.cat || 'coffee'));
         }
         render({ focusSearch: state.searchOpen });
         break;
       }
       case 'clear-search': {
         state.route.params.q = '';
-        history.replaceState(null, '', '#/menu?cat=' + encodeURIComponent(state.route.params.cat || 'coffee'));
+        replaceUrl('#/menu?cat=' + encodeURIComponent(state.route.params.cat || 'coffee'));
         var qInput = document.getElementById('menu-search');
         if (qInput) {
           qInput.value = '';
@@ -1408,7 +1444,7 @@
       state.route.params.q = val;
       var cat = state.route.params.cat || 'coffee';
       var hash = '#/menu?cat=' + encodeURIComponent(cat) + (val ? '&q=' + encodeURIComponent(val) : '');
-      try { history.replaceState(null, '', hash); } catch (err) {}
+      replaceUrl(hash);
       var clr = document.querySelector('.search-clear');
       if (clr) clr.hidden = !val;
       refreshDishList();
@@ -1437,7 +1473,8 @@
     }
   }
 
-  function onHashChange() {
+  function handleRouteChange() {
+    if (location.hash === state.renderedHash) return;
     closeSheet();
     if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
     toastEl.classList.remove('is-visible');
@@ -1447,6 +1484,7 @@
     render({ animate: true });
     view.scrollTop = 0;
     view.focus({ preventScroll: true });
+    state.renderedHash = location.hash;
   }
 
   /* ---------- старт ---------- */
@@ -1455,13 +1493,17 @@
   document.addEventListener('change', onDocumentChange);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('keydown', onDocumentKeydown);
-  window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('popstate', handleRouteChange);
+  window.addEventListener('hashchange', handleRouteChange);
 
-  if (!location.hash) {
-    try { history.replaceState(null, '', '#/home'); } catch (e) { location.hash = '#/home'; }
+  try {
+    history.replaceState({ cafeApp: true, depth: 0 }, '', location.hash || '#/home');
+  } catch (e) {
+    if (!location.hash) location.hash = '#/home';
   }
   state.route = parseRoute();
   state.searchOpen = state.route.name === 'menu' && !!String(state.route.params.q || '').trim();
+  state.renderedHash = location.hash;
   render({ animate: true });
   initVK();
 })();

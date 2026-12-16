@@ -83,12 +83,12 @@ python -m http.server 8777
 1. Создать Mini App и скопировать его **App ID**.
 2. Получить сервисный ключ приложения (Настройки → Ключи доступа) или войти через `npx @vkontakte/vk-miniapps-deploy` (понадобится токен `MINI_APPS_ACCESS_TOKEN`).
 3. Скопировать `vk-hosting-config.json.example` → `vk-hosting-config.json` и вписать `app_id`.
-4. Запустить деплой (PowerShell):
+4. Запустить деплой (PowerShell) — токен вводится скрыто и нигде не сохраняется:
    ```powershell
-   $env:MINI_APPS_ACCESS_TOKEN="ваш_токен"
-   npm run deploy
+   .\scripts\deploy-vk.ps1 -AppId 12345678
    ```
-   Для CI: та же команда с переменной окружения `MINI_APPS_ACCESS_TOKEN`.
+   (`-AppId` можно не указывать, если `app_id` уже вписан в `vk-hosting-config.json`.)
+   Либо токен из файла (файл удалится после деплоя): `.\scripts\deploy-vk.ps1 -TokenFile C:\path\to\token.txt`, либо вручную `$env:MINI_APPS_ACCESS_TOKEN="..."` + `npm run deploy`. Для CI: та же переменная окружения `MINI_APPS_ACCESS_TOKEN`.
 
 ## Где что менять
 
