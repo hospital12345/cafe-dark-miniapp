@@ -38,6 +38,7 @@
     searchOpen: false,
     pdpQty: 1,
     pdpId: null,
+    pdpOpts: {},
     lastFocus: null,
     toastTimer: null,
     sheetTimer: null
@@ -46,6 +47,7 @@
   if (!Array.isArray(state.cart)) state.cart = [];
   if (!Array.isArray(state.favs)) state.favs = [];
   if (!Array.isArray(state.orders)) state.orders = [];
+  normalizeStoredCart();
 
   /* ---------- утилиты ---------- */
   function loadJSON(key, fallback) {
@@ -110,19 +112,107 @@
       'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICON_PATHS[name] || '') + '</svg>';
   }
 
+  /* ---------- опции напитков ---------- */
+  function defaultOpts(item) {
+    var out = {};
+    (item.options || []).forEach(function (grp) {
+      var def = grp.choices[0];
+      for (var i = 0; i < grp.choices.length; i++) {
+        if (grp.choices[i].default) { def = grp.choices[i]; break; }
+      }
+      out[grp.id] = def.id;
+    });
+    return out;
+  }
+  function normalizeOpts(item, opts) {
+    var src = opts || {};
+    var out = {};
+    (item.options || []).forEach(function (grp) {
+      var valid = false;
+      for (var i = 0; i < grp.choices.length; i++) {
+        if (grp.choices[i].id === src[grp.id]) { valid = true; break; }
+      }
+      if (valid) { out[grp.id] = src[grp.id]; return; }
+      var def = grp.choices[0];
+      for (var j = 0; j < grp.choices.length; j++) {
+        if (grp.choices[j].default) { def = grp.choices[j]; break; }
+      }
+      out[grp.id] = def.id;
+    });
+    return out;
+  }
+  function optsPrice(item, opts) {
+    var o = normalizeOpts(item, opts), sum = 0;
+    (item.options || []).forEach(function (grp) {
+      for (var i = 0; i < grp.choices.length; i++) {
+        if (grp.choices[i].id === o[grp.id]) { sum += grp.choices[i].price || 0; break; }
+      }
+    });
+    return sum;
+  }
+  function unitPrice(item, opts) { return item.price + optsPrice(item, opts); }
+  function optsLabel(item, opts) {
+    var o = normalizeOpts(item, opts), parts = [];
+    (item.options || []).forEach(function (grp) {
+      for (var i = 0; i < grp.choices.length; i++) {
+        var c = grp.choices[i];
+        if (c.id !== o[grp.id]) continue;
+        if (c.default) break; // в корзине показываем только то, что отличается от стандарта
+        var text = c.label;
+        if (grp.id === 'milk' && c.id !== 'none') text += ' молоко';
+        parts.push(text);
+        break;
+      }
+    });
+    return parts.join(' · ');
+  }
+  function optsKey(item, opts) {
+    var o = normalizeOpts(item, opts);
+    return (item.options || []).map(function (g) { return g.id + ':' + o[g.id]; }).join(',');
+  }
+  function lineKey(id, opts) {
+    var item = CAFE.getItem(id);
+    return id + '|' + (item ? optsKey(item, opts) : '');
+  }
+  function normalizeStoredCart() {
+    var out = [];
+    var raw = Array.isArray(state.cart) ? state.cart : [];
+    raw.forEach(function (l) {
+      var item = l && CAFE.getItem(l.id);
+      if (!item) return;
+      var qty = parseInt(l.qty, 10) || 0;
+      if (qty <= 0) return;
+      var opts = normalizeOpts(item, l.opts);
+      var key = lineKey(l.id, opts);
+      var found = null;
+      for (var i = 0; i < out.length; i++) if (out[i].key === key) found = out[i];
+      if (found) found.qty = Math.min(99, found.qty + qty);
+      else out.push({ key: key, id: l.id, qty: Math.min(99, qty), opts: opts });
+    });
+    state.cart = out;
+  }
+
   /* ---------- корзина и скидки ---------- */
   function cartCount() {
     return state.cart.reduce(function (s, l) { return s + l.qty; }, 0);
   }
   function qtyOf(id) {
-    for (var i = 0; i < state.cart.length; i++) if (state.cart[i].id === id) return state.cart[i].qty;
-    return 0;
+    var n = 0;
+    for (var i = 0; i < state.cart.length; i++) if (state.cart[i].id === id) n += state.cart[i].qty;
+    return n;
   }
   function cartLines() {
     var out = [];
     state.cart.forEach(function (l) {
       var item = CAFE.getItem(l.id);
-      if (item && l.qty > 0) out.push({ id: l.id, qty: l.qty, item: item, sum: item.price * l.qty });
+      if (!item || l.qty <= 0) return;
+      var opts = normalizeOpts(item, l.opts);
+      var price = unitPrice(item, opts);
+      out.push({
+        key: l.key || lineKey(l.id, opts),
+        id: l.id, qty: l.qty, opts: opts, item: item,
+        price: price, sum: price * l.qty, label: optsLabel(item, opts)
+      });
     });
     return out;
   }
@@ -138,24 +228,27 @@
     var gift = (subtotal > 0 && subtotal >= CFG.promo.giftFrom) ? CAFE.getItem(CFG.promo.giftItemId) : null;
     return { lines: lines, subtotal: subtotal, discount: discount, total: total, gift: gift };
   }
-  function addToCart(id, qty) {
-    if (!CAFE.getItem(id) || !qty) return;
+  function addToCart(id, qty, opts) {
+    var item = CAFE.getItem(id);
+    if (!item || !qty) return;
+    var o = normalizeOpts(item, opts || defaultOpts(item));
+    var key = lineKey(id, o);
     var line = null;
-    for (var i = 0; i < state.cart.length; i++) if (state.cart[i].id === id) line = state.cart[i];
+    for (var i = 0; i < state.cart.length; i++) if (state.cart[i].key === key) line = state.cart[i];
     if (line) line.qty = Math.min(99, line.qty + qty);
-    else state.cart.push({ id: id, qty: Math.min(99, qty) });
+    else state.cart.push({ key: key, id: id, qty: Math.min(99, qty), opts: o });
     saveJSON(LS.cart, state.cart);
   }
-  function setQty(id, qty) {
+  function setQty(key, qty) {
     for (var i = 0; i < state.cart.length; i++) {
-      if (state.cart[i].id === id) {
+      if (state.cart[i].key === key) {
         if (qty <= 0) state.cart.splice(i, 1); else state.cart[i].qty = Math.min(99, qty);
         break;
       }
     }
     saveJSON(LS.cart, state.cart);
   }
-  function removeFromCart(id) { setQty(id, 0); }
+  function removeFromCart(key) { setQty(key, 0); }
   function clearCart() { state.cart = []; saveJSON(LS.cart, state.cart); }
 
   /* ---------- VK Bridge ---------- */
@@ -318,6 +411,22 @@
       '</div>';
   }
 
+  function optGroupHTML(item, grp, opts) {
+    var name = 'opt-' + grp.id;
+    var chips = grp.choices.map(function (c) {
+      var inputId = 'opt-' + item.id + '-' + grp.id + '-' + c.id;
+      var checked = opts[grp.id] === c.id;
+      return '<input class="opt-input sr-only" type="radio" name="' + esc(name) + '" id="' + esc(inputId) + '" value="' + esc(c.id) + '"' + (checked ? ' checked' : '') + '>' +
+        '<label class="opt-chip" for="' + esc(inputId) + '">' + esc(c.label) +
+          (c.price ? '<span class="opt-plus">+' + c.price + ' ₽</span>' : '') +
+        '</label>';
+    }).join('');
+    return '<fieldset class="opt-group">' +
+      '<legend class="opt-title">' + esc(grp.title) + '</legend>' +
+      '<div class="opt-chips">' + chips + '</div>' +
+    '</fieldset>';
+  }
+
   function pdpHTML(id) {
     var item = CAFE.getItem(id);
     if (!item) {
@@ -334,6 +443,13 @@
     }
     var liked = state.favs.indexOf(item.id) >= 0;
     var qty = state.pdpQty;
+    var opts = normalizeOpts(item, state.pdpOpts);
+    state.pdpOpts = opts;
+    var price = unitPrice(item, opts);
+    var groups = item.options || [];
+    var optsHTML = groups.length
+      ? '<div class="pdp-opts" aria-label="Параметры напитка">' + groups.map(function (grp) { return optGroupHTML(item, grp, opts); }).join('') + '</div>'
+      : '';
     return '' +
       '<div class="screen screen--pdp decor">' +
         '<div class="pdp-top">' +
@@ -341,12 +457,13 @@
           '<button type="button" class="glass-btn' + (liked ? ' is-liked' : '') + '" data-action="like" data-id="' + esc(item.id) + '" aria-pressed="' + (liked ? 'true' : 'false') + '" aria-label="' + (liked ? 'Убрать из избранного' : 'Добавить в избранное') + '">' + icon('heart') + '</button>' +
         '</div>' +
         '<div class="pdp-photo">' +
-          '<img src="assets/img/' + esc(item.img) + '.jpg" width="640" height="615" alt="' + esc(item.name) + '" fetchpriority="high">' +
+          '<img src="assets/img/' + esc(item.img) + '.jpg" width="820" height="820" alt="' + esc(item.name) + '" fetchpriority="high">' +
         '</div>' +
         '<div class="pdp-body">' +
           '<h1 class="pdp-title">' + esc(item.name) + '</h1>' +
           '<p class="pdp-desc">' + esc(item.desc) + '</p>' +
-          '<div class="pdp-price">' + esc(money(item.price)) + '</div>' +
+          '<div class="pdp-price" id="pdp-price" aria-live="polite">' + esc(money(price)) + '</div>' +
+          optsHTML +
           '<div class="stepper" role="group" aria-label="Количество">' +
             '<button type="button" data-pdp="minus" aria-label="Уменьшить количество"' + (qty <= 1 ? ' disabled' : '') + '>' + icon('minus') + '</button>' +
             '<span class="stepper-count" id="pdp-qty" aria-live="polite">' + qty + '</span>' +
@@ -359,19 +476,21 @@
 
   function cartItemHTML(line, index) {
     var it = line.item;
+    var keyAttr = esc(line.key);
     return '' +
       '<article class="cart-item" style="--i:' + (index || 0) + '">' +
         '<img class="cart-img" src="assets/img/' + esc(it.img) + '.jpg" width="80" height="80" alt="" loading="lazy">' +
         '<div class="cart-info">' +
           '<a class="cart-name" href="#/item/' + encodeURIComponent(it.id) + '">' + esc(it.name) + '</a>' +
-          '<div class="cart-price">' + esc(money(it.price)) + '</div>' +
+          (line.label ? '<div class="cart-opts">' + esc(line.label) + '</div>' : '') +
+          '<div class="cart-price">' + esc(money(line.price)) + '</div>' +
           '<div class="cart-row">' +
             '<div class="stepper stepper--sm" role="group" aria-label="Количество: ' + esc(it.name) + '">' +
-              '<button type="button" data-action="cart-minus" data-id="' + esc(it.id) + '" aria-label="Уменьшить количество: ' + esc(it.name) + '"' + (line.qty <= 1 ? ' disabled' : '') + '>' + icon('minus') + '</button>' +
-              '<span class="stepper-count" data-count-for="' + esc(it.id) + '" aria-live="polite">' + line.qty + '</span>' +
-              '<button type="button" data-action="cart-plus" data-id="' + esc(it.id) + '" aria-label="Увеличить количество: ' + esc(it.name) + '">' + icon('plus') + '</button>' +
+              '<button type="button" data-action="cart-minus" data-id="' + esc(it.id) + '" data-key="' + keyAttr + '" aria-label="Уменьшить количество: ' + esc(it.name) + '"' + (line.qty <= 1 ? ' disabled' : '') + '>' + icon('minus') + '</button>' +
+              '<span class="stepper-count" data-count-for="' + keyAttr + '" aria-live="polite">' + line.qty + '</span>' +
+              '<button type="button" data-action="cart-plus" data-id="' + esc(it.id) + '" data-key="' + keyAttr + '" aria-label="Увеличить количество: ' + esc(it.name) + '">' + icon('plus') + '</button>' +
             '</div>' +
-            '<button type="button" class="icon-btn icon-btn--sm icon-btn--danger" data-action="remove-item" data-id="' + esc(it.id) + '" aria-label="Удалить ' + esc(it.name) + ' из корзины">' + icon('trash') + '</button>' +
+            '<button type="button" class="icon-btn icon-btn--sm icon-btn--danger" data-action="remove-item" data-id="' + esc(it.id) + '" data-key="' + keyAttr + '" aria-label="Удалить ' + esc(it.name) + ' из корзины">' + icon('trash') + '</button>' +
           '</div>' +
         '</div>' +
       '</article>';
@@ -430,7 +549,7 @@
         topbar({ title: 'О нас', left: true, fallback: '#/home', right: right }) +
         '<div class="about-body">' +
           '<figure class="about-photo">' +
-            '<img src="assets/img/interior.jpg" width="800" height="620" alt="Интерьер кофейни «Кофе и десерты»: деревянные столики, тёплые лампы и живые растения" loading="lazy">' +
+            '<img src="assets/img/interior.jpg" width="1000" height="818" alt="Интерьер кофейни «Кофе и десерты»: деревянные столики, тёплые лампы и живые растения" loading="lazy">' +
           '</figure>' +
           '<p class="about-lead">Небольшая кофейня с большой любовью к кофе, десертам и уюту.</p>' +
           '<p class="about-thanks">Спасибо, что вы с нами ' + icon('heart') + '</p>' +
@@ -540,7 +659,9 @@
     } else {
       body = '<div class="orders-body">' + list.map(function (o) {
         var lines = (o.items || []).map(function (it) {
-          return '<div class="order-line"><span>' + esc(it.name) + ' × ' + it.qty + '</span><span>' + esc(money(it.sum)) + '</span></div>';
+          return '<div class="order-line"><span>' + esc(it.name) + ' × ' + it.qty +
+            (it.opts ? '<small class="line-opts">' + esc(it.opts) + '</small>' : '') +
+            '</span><span>' + esc(money(it.sum)) + '</span></div>';
         }).join('');
         if (o.giftName) lines += '<div class="order-line"><span>' + esc(o.giftName) + ' в подарок</span><span>0 ₽</span></div>';
         if (o.discount > 0) lines += '<div class="order-line"><span>Скидка на десерты</span><span>−' + esc(money(o.discount)) + '</span></div>';
@@ -566,7 +687,6 @@
   function tabbarHTML(active) {
     var count = cartCount();
     var items = [
-      { id: 'home', href: '#/home', label: 'Главная', ico: 'home' },
       { id: 'menu', href: '#/menu', label: 'Меню', ico: 'heart' },
       { id: 'cart', href: '#/cart', label: 'Корзина', ico: 'bag', badge: count },
       { id: 'about', href: '#/about', label: 'О нас', ico: 'user' }
@@ -595,13 +715,18 @@
       case 'menu':
         html = menuHTML(r.params); title = 'Меню — ' + CFG.name; showTabs = true; activeTab = 'menu';
         break;
-      case 'item':
-        if (state.pdpId !== r.params.id) { state.pdpId = r.params.id; state.pdpQty = 1; }
-        html = pdpHTML(r.params.id);
+      case 'item': {
         var it = CAFE.getItem(r.params.id);
+        if (state.pdpId !== r.params.id) {
+          state.pdpId = r.params.id;
+          state.pdpQty = 1;
+          state.pdpOpts = it ? defaultOpts(it) : {};
+        }
+        html = pdpHTML(r.params.id);
         title = (it ? it.name + ' — ' : '') + CFG.name;
         activeTab = tabForRoute(r.name);
         break;
+      }
       case 'cart':
         html = cartHTML(); title = 'Корзина — ' + CFG.name; showTabs = true; activeTab = 'cart';
         break;
@@ -725,7 +850,9 @@
     var t = totals();
     if (!t.lines.length) return;
     var lines = t.lines.map(function (l) {
-      return '<div class="sheet-line"><span>' + esc(l.item.name) + ' × ' + l.qty + '</span><span>' + esc(money(l.sum)) + '</span></div>';
+      return '<div class="sheet-line"><span>' + esc(l.item.name) + ' × ' + l.qty +
+        (l.label ? '<small class="line-opts">' + esc(l.label) + '</small>' : '') +
+        '</span><span>' + esc(money(l.sum)) + '</span></div>';
     }).join('');
     if (t.discount > 0) lines += '<div class="sheet-line sheet-line--discount"><span>Скидка на десерты −' + Math.round(CFG.promo.dessertDiscount * 100) + '%</span><span>−' + esc(money(t.discount)) + '</span></div>';
     if (t.gift) lines += '<div class="sheet-line"><span>' + esc(t.gift.name) + ' в подарок</span><span>0 ₽</span></div>';
@@ -783,7 +910,7 @@
       createdAt: Date.now(),
       name: (nameEl.value || '').trim().slice(0, 60),
       phone: phone.slice(0, 20),
-      items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, qty: l.qty, price: l.item.price, sum: l.sum }; }),
+      items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, opts: l.label, qty: l.qty, price: l.price, sum: l.sum }; }),
       discount: t.discount,
       giftName: t.gift ? t.gift.name : '',
       total: t.total,
@@ -979,7 +1106,7 @@
         var aid = el.getAttribute('data-id');
         var aitem = CAFE.getItem(aid);
         if (!aitem) return;
-        addToCart(aid, state.pdpQty);
+        addToCart(aid, state.pdpQty, state.pdpOpts);
         haptic('medium');
         renderTabbar();
         restartAnimation(el, 'is-bumped');
@@ -1011,28 +1138,30 @@
       }
       case 'cart-minus':
       case 'cart-plus': {
-        var cid = el.getAttribute('data-id');
-        var cur = qtyOf(cid);
+        var ckey = el.getAttribute('data-key');
+        var cur = 0;
+        for (var ci = 0; ci < state.cart.length; ci++) if (state.cart[ci].key === ckey) { cur = state.cart[ci].qty; break; }
         var nq = action === 'cart-plus' ? cur + 1 : Math.max(1, cur - 1);
         if (nq === cur) return;
-        setQty(cid, nq);
+        setQty(ckey, nq);
         haptic('light');
         var st = view.scrollTop;
         render();
         view.scrollTop = st;
-        var countCell = view.querySelector('[data-count-for="' + cid + '"]');
+        var countCell = view.querySelector('[data-count-for="' + ckey + '"]');
         if (countCell) countCell.classList.add('is-ticked');
-        var again = view.querySelector('[data-action="' + action + '"][data-id="' + cid + '"]');
+        var again = view.querySelector('[data-action="' + action + '"][data-key="' + ckey + '"]');
         if (again && !again.disabled) again.focus({ preventScroll: true });
         break;
       }
       case 'remove-item': {
         var rid = el.getAttribute('data-id');
+        var rkey = el.getAttribute('data-key');
         var ritem = CAFE.getItem(rid);
         var cardEl = el.closest('.cart-item');
         var finishRemove = function () {
           if (cardEl) cardEl.classList.remove('is-leaving');
-          removeFromCart(rid);
+          removeFromCart(rkey);
           haptic('light');
           var st2 = view.scrollTop;
           render();
@@ -1104,6 +1233,24 @@
     }
   }
 
+  function onDocumentChange(e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT' || t.type !== 'radio' || t.name.indexOf('opt-') !== 0) return;
+    if (state.route.name !== 'item') return;
+    var item = CAFE.getItem(state.route.params.id);
+    if (!item) return;
+    var groupId = t.name.slice(4);
+    var next = Object.assign({}, state.pdpOpts);
+    next[groupId] = t.value;
+    state.pdpOpts = normalizeOpts(item, next);
+    var priceEl = document.getElementById('pdp-price');
+    if (priceEl) {
+      priceEl.textContent = money(unitPrice(item, state.pdpOpts));
+      restartAnimation(priceEl, 'is-ticked');
+    }
+    haptic('light');
+  }
+
   function onDocumentInput(e) {
     if (e.target && e.target.id === 'menu-search') {
       var val = e.target.value;
@@ -1154,6 +1301,7 @@
   /* ---------- старт ---------- */
   document.addEventListener('click', onDocumentClick);
   document.addEventListener('input', onDocumentInput);
+  document.addEventListener('change', onDocumentChange);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('hashchange', onHashChange);

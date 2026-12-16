@@ -578,7 +578,7 @@ ul { padding: 0; list-style: none; }
   margin: 6px var(--pad) 0;
   border-radius: 26px;
   overflow: hidden;
-  aspect-ratio: 1.04;
+  aspect-ratio: 1.1;
   background: var(--card);
   border: 1px solid var(--line);
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.36);
@@ -615,8 +615,87 @@ ul { padding: 0; list-style: none; }
   color: var(--cream-hi);
   font-variant-numeric: tabular-nums;
 }
+.pdp-opts {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 18px;
+}
+.opt-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.opt-title {
+  display: block;
+  margin-bottom: 8px;
+  padding: 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.opt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.opt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(236, 224, 204, 0.045);
+  color: var(--text-soft);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+.opt-chip:hover { background: rgba(236, 224, 204, 0.09); color: var(--text); }
+.opt-chip:active { transform: scale(0.96); }
+.opt-plus {
+  font-size: 11.5px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.opt-input:checked + .opt-chip {
+  background: var(--cream);
+  border-color: var(--cream);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+}
+.opt-input:checked + .opt-chip .opt-plus { opacity: 0.8; }
+.opt-input:focus-visible + .opt-chip {
+  outline: 2px solid #f0dcc0;
+  outline-offset: 2px;
+}
+.pdp-body .pdp-opts + .stepper { margin-top: 18px; }
 .pdp-body .stepper { margin-top: 16px; }
 .pdp-body .btn { margin-top: 18px; }
+
+.line-opts {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 
 .stepper {
   display: inline-flex;
@@ -690,7 +769,14 @@ ul { padding: 0; list-style: none; }
 }
 .cart-item.is-leaving { animation: itemLeave 0.2s ease-in both; pointer-events: none; }
 .cart-name:hover { text-decoration: underline; text-underline-offset: 3px; }
-.cart-price { margin-top: 2px; font-size: 15px; font-weight: 600; color: var(--cream); font-variant-numeric: tabular-nums; }
+.cart-opts {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.cart-price { margin-top: 4px; font-size: 15px; font-weight: 600; color: var(--cream); font-variant-numeric: tabular-nums; }
 .cart-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .cart-discounts { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; }
 .cart-discount { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; color: var(--ok); }
@@ -1367,8 +1453,9 @@ a.contact-main:hover { text-decoration: underline; text-underline-offset: 3px; }
 .screen--pdp.is-entering .pdp-title { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.14s both; }
 .screen--pdp.is-entering .pdp-desc { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.2s both; }
 .screen--pdp.is-entering .pdp-price { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.26s both; }
-.screen--pdp.is-entering .pdp-body .stepper { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.32s both; }
-.screen--pdp.is-entering .pdp-body .btn { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.38s both; }
+.screen--pdp.is-entering .pdp-opts { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.31s both; }
+.screen--pdp.is-entering .pdp-body .stepper { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.37s both; }
+.screen--pdp.is-entering .pdp-body .btn { animation: fadeUp 0.5s cubic-bezier(0.22, 0.7, 0.2, 1) 0.43s both; }
 
 /* О нас */
 .screen--about.is-entering .about-photo { animation: photoIn 0.65s cubic-bezier(0.22, 0.7, 0.2, 1) both; }
