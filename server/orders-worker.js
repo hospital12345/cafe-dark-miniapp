@@ -1,6 +1,6 @@
 /* Общий API кофейни «Кофе и десерты» — Cloudflare Worker + KV.
-   Публичные действия: оформление заказа, отзыв, анкета, чтение отзывов
-   и проверка статусов своих заказов по id+коду.
+   Публичные действия: оформление заказа, анкета и проверка статусов
+   своих заказов по id+коду (отзывы гостей теперь только на Яндекс Картах).
    Панель кассира: вход по серверному PIN, чтение всех заказов и анкет,
    смена статусов — только по подписанному токену (HMAC-SHA256).
 
@@ -28,14 +28,12 @@ const API_PATH = '/api';
 const MAX_BODY = 16384;
 const MAX_ORDERS = 300;
 const MAX_SURVEYS = 500;
-const MAX_REVIEWS = 500;
 const TOKEN_TTL_SEC = 12 * 60 * 60;
 const ALLOWED_STATUSES = ['new', 'preparing', 'ready', 'done', 'canceled'];
 
 /* Лимиты по IP (хэш IP хранится в KV, сырой IP не сохраняем). */
 const RATE_LIMITS = {
   'create':        { limit: 5,   window: 120 }, // заказы: 5 за 2 минуты с IP
-  'review':        { limit: 2,   window: 600 }, // отзывы: 2 за 10 минут
   'survey':        { limit: 2,   window: 900 }, // анкеты: 2 за 15 минут
   'statuses':      { limit: 30,  window: 60 },  // проверка статусов своих заказов
   'admin-login':   { limit: 5,   window: 300 }, // защита PIN от перебора
@@ -219,15 +217,11 @@ function sanitizeStatusHistory(history, fallbackStatus, fallbackAt) {
   });
   return out.length ? out : [{ status: fallbackStatus, at: fallbackAt }];
 }
-function publicReview(r) {
-  return { id: String(r.id), author: cleanStr(r.author, 40) || 'Гость', rating: cleanInt(r.rating, 1, 5, 5), text: cleanStr(r.text, 600), createdAt: r.createdAt };
-}
 function normalizeState(raw) {
   let s = {};
   try { s = raw ? JSON.parse(raw) : {}; } catch (e) { s = {}; }
   return {
     orders: Array.isArray(s.orders) ? s.orders : [],
-    reviews: Array.isArray(s.reviews) ? s.reviews : [],
     surveys: Array.isArray(s.surveys) ? s.surveys : [],
     seq: s.seq && typeof s.seq === 'object' ? { date: String(s.seq.date || ''), n: cleanInt(s.seq.n, 0, 100000, 0) } : { date: '', n: 0 }
   };
@@ -332,26 +326,6 @@ async function handlePost(body, request, env, origin, nowMs) {
     return json({ ok: true, order: order }, 200, origin, env);
   }
 
-  if (action === 'review') {
-    const rl = await rateLimit(env, 'review', request);
-    if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
-    const src = body.review && typeof body.review === 'object' ? body.review : null;
-    if (!src) return fail('bad_review', 400, origin, env);
-    const text = cleanStr(src.text, 600);
-    if (text.length < 5) return fail('bad_review', 400, origin, env);
-    const review = {
-      id: 'r' + nowMs.toString(36) + toHex(crypto.getRandomValues(new Uint8Array(4))),
-      author: cleanStr(src.author, 40) || 'Гость',
-      rating: cleanInt(src.rating, 1, 5, 5),
-      text: text,
-      createdAt: nowMs
-    };
-    const state = await readState(env);
-    state.reviews = [review].concat(state.reviews).slice(0, MAX_REVIEWS);
-    await saveState(env, state);
-    return json({ ok: true, review: review }, 200, origin, env);
-  }
-
   if (action === 'survey') {
     const rl = await rateLimit(env, 'survey', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
@@ -447,16 +421,6 @@ export default {
     if (preflight) return new Response(null, { status: 204, headers: headersFor(origin, env, true) });
 
     const nowMs = Date.now();
-
-    if (request.method === 'GET') {
-      const resource = url.searchParams.get('resource');
-      if (resource === 'reviews') {
-        const state = await readState(env);
-        const reviews = state.reviews.slice(-200).map(publicReview).reverse();
-        return json({ ok: true, reviews: reviews }, 200, origin, env);
-      }
-      return fail('not_found', 404, origin, env);
-    }
 
     if (request.method !== 'POST') return fail('method_not_allowed', 405, origin, env);
 

@@ -18,7 +18,6 @@
     prefs: 'cafe_dark_prefs_v1',
     user: 'cafe_dark_user_v1',
     pickup: 'cafe_dark_pickup_v1',
-    reviews: 'cafe_dark_reviews_v1',
     surveys: 'cafe_dark_surveys_v1'
   };
 
@@ -45,7 +44,6 @@
     toastTimer: null,
     sheetTimer: null,
     renderedHash: '',
-    reviews: [],
     surveys: loadJSON(LS.surveys, []),
     surveySent: false,
     adminAuthed: false,
@@ -54,7 +52,6 @@
     adminSurveys: [],
     adminFilter: 'active',
     adminSearch: '',
-    reviewSending: false,
     surveySending: false,
     checkoutSending: false
   };
@@ -72,9 +69,11 @@
   if (!Array.isArray(state.orders)) state.orders = [];
   if (!Array.isArray(state.surveys)) state.surveys = [];
   state.surveys = state.surveys.map(sanitizeSurvey).filter(Boolean);
-  state.reviews = buildReviews(loadJSON(LS.reviews, []));
   normalizeStoredCart();
-  try { localStorage.removeItem('cafe_dark_fav_v1'); } catch (e) {}
+  try {
+    localStorage.removeItem('cafe_dark_fav_v1');
+    localStorage.removeItem('cafe_dark_reviews_v1'); // старые внутренние отзывы больше не используются
+  } catch (e) {}
 
   /* ---------- утилиты ---------- */
   function loadJSON(key, fallback) {
@@ -195,21 +194,6 @@
       },
       status: rawStatus,
       history: history
-    };
-  }
-  function sanitizeReview(r) {
-    if (!r || typeof r !== 'object') return null;
-    var rating = Math.round(Number(r.rating) || 0);
-    if (!isFinite(rating)) rating = 5;
-    rating = Math.max(1, Math.min(5, rating));
-    var created = r.createdAt;
-    if (typeof created !== 'number' && typeof created !== 'string') created = Date.now();
-    return {
-      id: String(r.id == null ? '' : r.id).slice(0, 80) || ('r' + Date.now().toString(36)),
-      author: String(r.author == null ? 'Гость' : r.author).trim().slice(0, 40) || 'Гость',
-      rating: rating,
-      text: String(r.text == null ? '' : r.text).slice(0, 600),
-      createdAt: created
     };
   }
   function sanitizeSurvey(s) {
@@ -345,19 +329,6 @@
       toast('Сессия истекла — войдите заново');
     }
   }
-  function loadReviewsFromApi() {
-    if (!apiConfigured()) return;
-    var url = CFG.ordersApiUrl + (CFG.ordersApiUrl.indexOf('?') >= 0 ? '&' : '?') + 'resource=reviews';
-    try {
-      fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (data) {
-          if (!data || !Array.isArray(data.reviews)) return;
-          if (mergeReviews(data.reviews)) rerenderKeepScroll(['reviews']);
-        })
-        .catch(function () {});
-    } catch (e) {}
-  }
   function adminOrderList() { return apiConfigured() ? state.adminOrders : state.orders; }
   function adminSurveyList() { return apiConfigured() ? state.adminSurveys : state.surveys; }
   function loadAdminState() {
@@ -404,7 +375,6 @@
   function syncRouteData() {
     var name = state.route.name;
     if (name === 'orders') loadCustomerStatuses();
-    else if (name === 'reviews') loadReviewsFromApi();
     else if (name === 'admin' || name === 'admin-stats' || name === 'admin-surveys') {
       if (apiConfigured()) {
         if (state.adminToken) loadAdminState();
@@ -415,79 +385,10 @@
     }
   }
 
-  /* ---------- отзывы ---------- */
-  function isSeedReview(r) {
-    return !!(r && r.id && String(r.id).indexOf('seed-') === 0);
-  }
-  function buildReviews(stored) {
-    var seeds = Array.isArray(CFG.seedReviews) ? CFG.seedReviews : [];
-    var out = [];
-    var seen = {};
-    seeds.forEach(function (r) {
-      var clean = sanitizeReview(r);
-      if (clean && !seen[clean.id]) { seen[clean.id] = true; out.push(clean); }
-    });
-    (Array.isArray(stored) ? stored : []).forEach(function (r) {
-      if (!r || !r.id || isSeedReview(r) || seen[r.id]) return;
-      var clean = sanitizeReview(r);
-      if (!clean) return;
-      seen[r.id] = true;
-      out.push(clean);
-    });
-    return out;
-  }
-  function persistReviews() {
-    saveJSON(LS.reviews, state.reviews.filter(function (r) { return r && !isSeedReview(r); }));
-  }
-  function reloadReviews() {
-    state.reviews = buildReviews(loadJSON(LS.reviews, []));
-  }
   function reloadSurveys() {
     var raw = loadJSON(LS.surveys, []);
     state.surveys = Array.isArray(raw) ? raw.map(sanitizeSurvey).filter(Boolean) : [];
     return state.surveys;
-  }
-  function mergeReviews(remote) {
-    if (!Array.isArray(remote) || !remote.length) return false;
-    var byId = {};
-    state.reviews.forEach(function (r) { if (r && r.id) byId[r.id] = r; });
-    var changed = false;
-    remote.forEach(function (r) {
-      var clean = sanitizeReview(r);
-      if (!clean || !clean.id || byId[clean.id]) return;
-      byId[clean.id] = clean;
-      changed = true;
-    });
-    if (!changed) return false;
-    state.reviews = Object.keys(byId).map(function (k) { return byId[k]; });
-    persistReviews();
-    return true;
-  }
-  function reviewTs(r) {
-    if (!r) return 0;
-    if (typeof r.createdAt === 'number') return r.createdAt;
-    var t = Date.parse(r.createdAt);
-    return isNaN(t) ? 0 : t;
-  }
-  function sortedReviews() {
-    return state.reviews.slice().sort(function (a, b) { return reviewTs(b) - reviewTs(a); });
-  }
-  function reviewRating(r) {
-    var n = Math.round(Number(r && r.rating) || 0);
-    return Math.max(1, Math.min(5, n));
-  }
-  function starsHTML(rating, cls) {
-    var n = Math.round(Number(rating) || 0);
-    var out = '';
-    for (var i = 1; i <= 5; i++) out += icon('star', (cls || '') + (i <= n ? ' is-on' : ''));
-    return out;
-  }
-  function formatReviewDate(ts) {
-    var d = new Date(ts);
-    if (isNaN(d.getTime())) return '';
-    var opts = { day: 'numeric', month: 'long' };
-    if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
-    try { return new Intl.DateTimeFormat('ru-RU', opts).format(d); } catch (e) { return dateFmt.format(d); }
   }
 
   /* ---------- иконки ---------- */
@@ -1130,7 +1031,7 @@
           '<div class="about-actions">' +
             '<a class="about-action" href="#/reviews">' +
               '<span class="about-action-ico">' + icon('star') + '</span>' +
-              '<span class="about-action-text"><b>Отзывы</b><small>Читать отзывы гостей и оставить свой</small></span>' +
+              '<span class="about-action-text"><b>Отзывы</b><small>Отзывы гостей на Яндекс Картах</small></span>' +
               '<span class="about-action-arrow">' + icon('arrow') + '</span>' +
             '</a>' +
             '<a class="about-action about-action--accent" href="#/survey">' +
@@ -1146,64 +1047,13 @@
       '</div>';
   }
 
-  /* ---------- отзывы ---------- */
-  function reviewCardHTML(r, extraCls) {
-    var rating = reviewRating(r);
-    var author = String(r.author || 'Гость').trim() || 'Гость';
-    var initial = author.charAt(0).toUpperCase();
-    return '' +
-      '<article class="review-card' + (extraCls ? ' ' + extraCls : '') + '">' +
-        '<div class="review-head">' +
-          '<span class="review-avatar" aria-hidden="true">' + esc(initial) + '</span>' +
-          '<span class="review-who">' +
-            '<span class="review-author">' + esc(author) + '</span>' +
-            '<span class="review-date">' + esc(formatReviewDate(reviewTs(r))) + '</span>' +
-          '</span>' +
-          '<span class="review-rating" role="img" aria-label="Оценка ' + rating + ' из 5">' + starsHTML(rating, 'star-ico') + '</span>' +
-        '</div>' +
-        '<p class="review-text">' + esc(r.text || '') + '</p>' +
-      '</article>';
-  }
-
-  function ratingInputHTML() {
-    var out = '';
-    for (var i = 5; i >= 1; i--) {
-      out += '<input class="sr-only star-radio" type="radio" name="rating" id="star-' + i + '" value="' + i + '">' +
-        '<label class="star-label" for="star-' + i + '" aria-label="' + i + ' ' + plural(i, 'звезда', 'звезды', 'звёзд') + '">' + icon('star') + '</label>';
-    }
-    return out;
-  }
-
+  /* ---------- отзывы: только карточка и отзывы Яндекс Карт ---------- */
   function reviewsHTML() {
-    var reviews = sortedReviews();
-    var count = reviews.length;
-    var sum = 0;
-    reviews.forEach(function (r) { sum += reviewRating(r); });
-    var avg = count ? sum / count : 0;
-    var avgText = count ? avg.toFixed(1).replace('.', ',') : '—';
-    var listHTML = count
-      ? reviews.map(function (r) { return reviewCardHTML(r, state.lastReviewId === r.id ? 'review-card--new' : ''); }).join('')
-      : '<div class="reviews-empty">' +
-          '<p class="reviews-empty-title">Пока нет отзывов</p>' +
-          '<p class="reviews-empty-text">Расскажите, как вам напитки и десерты — ваш отзыв появится здесь первым.</p>' +
-        '</div>';
-    var prefill = state.user && state.user.first_name ? state.user.first_name : '';
     return '' +
       '<div class="screen screen--reviews decor">' +
         topbar({ title: 'Отзывы', left: true, fallback: '#/about' }) +
         '<div class="reviews-body">' +
-          '<section class="reviews-summary" aria-label="Рейтинг кофейни">' +
-            '<div class="reviews-summary-score">' +
-              '<span class="reviews-avg num">' + esc(avgText) + '</span>' +
-              '<span class="reviews-avg-meta">' +
-                '<span class="reviews-stars" role="img" aria-label="Средняя оценка ' + esc(avgText) + ' из 5">' + starsHTML(avg, 'star-ico') + '</span>' +
-                '<span class="reviews-count">' + count + ' ' + plural(count, 'отзыв', 'отзыва', 'отзывов') + '</span>' +
-              '</span>' +
-            '</div>' +
-            '<button type="button" class="btn btn-cream btn-block" data-action="scroll-review-form">Оставить отзыв</button>' +
-          '</section>' +
-          '<section class="reviews-list" aria-label="Отзывы гостей">' + listHTML + '</section>' +
-          '<section class="yandex-reviews" aria-labelledby="yandex-reviews-title">' +
+          '<section class="yandex-reviews yandex-reviews--page" aria-labelledby="yandex-reviews-title">' +
             '<div class="yandex-reviews-head">' +
               '<span class="yandex-reviews-ico" aria-hidden="true">' + icon('pin') + '</span>' +
               '<div class="yandex-reviews-text">' +
@@ -1212,30 +1062,10 @@
               '</div>' +
             '</div>' +
             (CFG.yandexReviewsWidgetUrl
-              ? '<div class="yandex-widget-wrap"><iframe class="yandex-widget" src="' + esc(CFG.yandexReviewsWidgetUrl) + '" title="Отзывы о кофейне «Кофе и десерты» на Яндекс Картах" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms" referrerpolicy="no-referrer"></iframe></div>'
+              ? '<div class="yandex-widget-wrap"><iframe class="yandex-widget yandex-widget--page" src="' + esc(CFG.yandexReviewsWidgetUrl) + '" title="Отзывы о кофейне «Кофе и десерты» на Яндекс Картах" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms" referrerpolicy="no-referrer"></iframe></div>'
               : '') +
-            '<a class="btn btn-ghost btn-block yandex-reviews-link" href="' + esc(CFG.yandexReviewsUrl || CFG.mapUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('star') + 'Оставить отзыв на Яндекс Картах</a>' +
-          '</section>' +
-          '<section class="review-form-card" id="review-form-card" aria-labelledby="review-form-title">' +
-            '<h2 class="section-title" id="review-form-title">Оставить отзыв</h2>' +
-            '<form id="review-form" novalidate>' +
-              '<fieldset class="rating-field">' +
-                '<legend>Ваша оценка <span class="survey-req" aria-hidden="true">*</span></legend>' +
-                '<div class="stars-input">' + ratingInputHTML() + '</div>' +
-                '<p class="field-error" id="review-rating-err" hidden></p>' +
-              '</fieldset>' +
-              '<div class="field">' +
-                '<label for="review-author">Имя <span>необязательно</span></label>' +
-                '<input id="review-author" name="author" type="text" autocomplete="given-name" maxlength="40" placeholder="Как вас зовут" value="' + esc(prefill) + '">' +
-              '</div>' +
-              '<div class="field">' +
-                '<label for="review-text">Отзыв <span class="survey-req" aria-hidden="true">*</span></label>' +
-                '<textarea id="review-text" name="text" rows="4" maxlength="600" placeholder="Расскажите о напитках, десертах и обслуживании…" aria-describedby="review-text-err"></textarea>' +
-                '<p class="field-error" id="review-text-err" hidden></p>' +
-              '</div>' +
-              '<p class="field-error" id="review-api-err" role="alert" hidden></p>' +
-              '<button type="submit" class="btn btn-cream btn-block">Опубликовать отзыв</button>' +
-            '</form>' +
+            '<a class="btn btn-cream btn-block yandex-reviews-link" href="' + esc(CFG.yandexReviewsUrl || CFG.mapUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('star') + 'Оставить отзыв на Яндекс Картах</a>' +
+            '<p class="yandex-reviews-note">Все отзывы гостей публикуются на Яндекс Картах — там же можно поставить оценку и написать свой отзыв.</p>' +
           '</section>' +
         '</div>' +
       '</div>';
@@ -2096,88 +1926,6 @@
     });
   }
 
-  function submitReview(form) {
-    if (state.reviewSending) return;
-    var ratingEl = form.querySelector('input[name="rating"]:checked');
-    var textEl = form.elements.text;
-    var authorEl = form.elements.author;
-    var rateErr = document.getElementById('review-rating-err');
-    var textErr = document.getElementById('review-text-err');
-    var apiErr = document.getElementById('review-api-err');
-    var submitBtn = form.querySelector('button[type="submit"]');
-    rateErr.hidden = true;
-    textErr.hidden = true;
-    if (apiErr) apiErr.hidden = true;
-    textEl.removeAttribute('aria-invalid');
-    var ok = true;
-    if (!ratingEl) {
-      rateErr.textContent = 'Поставьте оценку от 1 до 5 звёзд.';
-      rateErr.hidden = false;
-      ok = false;
-    }
-    var text = (textEl.value || '').trim();
-    if (text.length < 5) {
-      textErr.textContent = text ? 'Напишите чуть подробнее — хотя бы 5 символов.' : 'Напишите несколько слов о кофейне.';
-      textErr.hidden = false;
-      textEl.setAttribute('aria-invalid', 'true');
-      ok = false;
-    }
-    if (!ok) {
-      if (!ratingEl) {
-        var firstStar = form.querySelector('input[name="rating"]');
-        if (firstStar) firstStar.focus();
-      } else {
-        textEl.focus();
-      }
-      haptic('light');
-      return;
-    }
-    var author = ((authorEl && authorEl.value) || '').trim().slice(0, 40) || 'Гость';
-    var payload = { author: author, rating: Number(ratingEl.value) || 5, text: text.slice(0, 600) };
-
-    function finish(review) {
-      state.reviewSending = false;
-      if (submitBtn) submitBtn.disabled = false;
-      var saved = sanitizeReview(review);
-      if (!saved) return;
-      state.reviews.unshift(saved);
-      state.lastReviewId = saved.id;
-      persistReviews();
-      postWebhook(CFG.reviewsWebhookUrl, saved);
-      haptic('medium');
-      render();
-      view.scrollTop = 0;
-      view.focus({ preventScroll: true });
-      toast('Спасибо за отзыв!');
-    }
-
-    if (apiConfigured()) {
-      state.reviewSending = true;
-      if (submitBtn) submitBtn.disabled = true;
-      apiRequest({ action: 'review', review: payload }).then(function (data) {
-        if (!data || !data.review) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
-        finish(data.review);
-      }).catch(function (err) {
-        state.reviewSending = false;
-        if (submitBtn) submitBtn.disabled = false;
-        if (apiErr) {
-          apiErr.textContent = apiUserMessage(err, 'Не удалось отправить отзыв. Попробуйте ещё раз.');
-          apiErr.hidden = false;
-        }
-        haptic('light');
-      });
-      return;
-    }
-
-    finish({
-      id: 'r' + Date.now().toString(36) + Math.floor(100 + Math.random() * 900),
-      author: author,
-      rating: payload.rating,
-      text: payload.text,
-      createdAt: Date.now()
-    });
-  }
-
   function setSurveyErr(form, qid, msg) {
     var el = form.querySelector('.survey-err[data-err-for="' + qid + '"]');
     if (el) {
@@ -2293,7 +2041,6 @@
     var form = e.target;
     if (!form) return;
     if (form.id === 'admin-login-form') { e.preventDefault(); submitAdminLogin(form); return; }
-    if (form.id === 'review-form') { e.preventDefault(); submitReview(form); return; }
     if (form.id === 'survey-form') { e.preventDefault(); submitSurvey(form); return; }
     if (form.id !== 'checkout-form') return;
     e.preventDefault();
@@ -2763,16 +2510,6 @@
         haptic('light');
         break;
       }
-      case 'scroll-review-form': {
-        var rCard = document.getElementById('review-form-card');
-        if (!rCard) return;
-        try {
-          rCard.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-        } catch (err2) { rCard.scrollIntoView(); }
-        var firstStar = document.getElementById('star-5');
-        if (firstStar) firstStar.focus({ preventScroll: true });
-        break;
-      }
       case 'admin-status': {
         var aId = el.getAttribute('data-id');
         var aSt = el.getAttribute('data-status');
@@ -2939,7 +2676,6 @@
     state.searchOpen = state.route.name === 'menu' && !!String(state.route.params.q || '').trim();
     state.pdpId = null;
     state.surveySent = false;
-    state.lastReviewId = null;
     reloadOrders();
     render({ animate: true });
     view.scrollTop = 0;
@@ -2958,13 +2694,6 @@
         var st = view.scrollTop;
         render();
         view.scrollTop = st;
-      }
-    } else if (e.key === LS.reviews) {
-      reloadReviews();
-      if (state.route.name === 'reviews') {
-        var st2 = view.scrollTop;
-        render();
-        view.scrollTop = st2;
       }
     } else if (e.key === LS.surveys && !apiConfigured()) {
       reloadSurveys();
@@ -2995,7 +2724,6 @@
   state.renderedHash = location.hash;
   reloadOrders();
   reloadSurveys();
-  reloadReviews();
   render({ animate: true });
   syncRouteData();
   initVK();

@@ -2511,6 +2511,10 @@ a.admin-tab:hover { color: var(--text); border-color: var(--line-strong); }
 }
 .yandex-widget { display: block; width: 100%; height: 320px; border: 0; background: #f5f1ea; }
 .yandex-reviews-link { height: 46px; font-size: 14px; }
+.yandex-reviews--page { padding: 16px 16px 18px; }
+.yandex-reviews--page .yandex-reviews-link { height: 52px; font-size: 14.5px; }
+.yandex-widget--page { height: clamp(360px, 62vh, 580px); }
+.yandex-reviews-note { font-size: 12.5px; line-height: 1.5; color: var(--muted); text-align: center; text-wrap: pretty; }
 
 /* ---------- Статистика по опросу ---------- */
 .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

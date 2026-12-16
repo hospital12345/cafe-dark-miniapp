@@ -3,7 +3,8 @@
 **Target:** `cafe-dark-miniapp` (статический SPA: `index.html`, `assets/js/app.js`, `assets/js/config.js`, `assets/css/style.css`; backend-пример: `server/orders-worker.js`; деплой: `scripts/deploy-vk.ps1`, `scripts/build-dist.mjs`, `vk-hosting-config.json`)  
 **Date:** 2026-12-16  
 **Auditor:** Automated Security Skill (`unified-security`)  
-**Статус:** аудит выполнен, исправления внесены, повторная проверка пройдена.
+**Статус:** аудит выполнен, исправления внесены, повторная проверка пройдена.  
+**Обновление после аудита:** по требованию заказчика внутренние отзывы удалены — экран «Отзывы» теперь показывает только виджет и ссылку на отзывы Яндекс Карт; API-действие `review`, публичный `GET` отзывов, `reviewsWebhookUrl` и `seedReviews` удалены (это дополнительно сократило поверхность атаки).
 
 ## Executive Summary
 
@@ -33,7 +34,7 @@
 - **Причина:** единственной защитой был `SECRET_PATH`, передаваемый в публичный `config.js`; дефолт `cafe-orders-change-me-9f3a7c2e1b`; `GET` отдавал все заказы/отзывы/анкеты, `POST` без авторизации менял статусы; `Access-Control-Allow-Origin: *`.
 - **Fix:**
   - Убран `SECRET_PATH`; API доступен по `/api`.
-  - Публично: `create` (только ids/opts/qty + имя/телефон/самовывоз), `review`, `survey`, `statuses` (только статус по `id+code`), `GET /api?resource=reviews` (только отзывы).
+  - Публично: `create` (только ids/opts/qty + имя/телефон/самовывоз), `survey`, `statuses` (только статус по `id+code`). Отзывы — только на Яндекс Картах (виджет в iframe с sandbox), внутренних отзывов и их API нет.
   - `admin-login` → HMAC-SHA256 токен на 12 часов (`SESSION_SECRET`), `admin-state` и `status` — только с `Authorization: Bearer`.
   - `ADMIN_PIN` и `SESSION_SECRET` — только в переменных Cloudflare Worker; без них админ-вход возвращает 503 (fail closed).
   - `ADMIN_PIN` короче 6 символов отклоняется.
@@ -143,10 +144,10 @@
 ## Выполненные проверки после исправлений
 
 - `node --check assets/js/app.js assets/js/config.js` — OK.
-- `npm run test:worker` — 11/11 тестов: CORS allowlist, обязательные имя/телефон, серверные цены/статусы, `statuses` без ПДн, отзывы/опросы, fail-closed админ-вход, лимит попыток, Bearer-токен, смена статуса, rate limit 429, лимит тела 413, Content-Type 415, битый JSON/неизвестное действие 400.
+- `npm run test:worker` — 11/11 тестов: CORS allowlist, обязательные имя/телефон, серверные цены/статусы, `statuses` без ПДн, удаление review API, опросы, fail-closed админ-вход, лимит попыток, Bearer-токен, смена статуса, rate limit 429, лимит тела 413, Content-Type 415, битый JSON/неизвестное действие 400.
 - Playwright (локально и на тестовом same-origin сервере с реальным Worker):
   - заказ с опциями: итог клиента 1040 ₽ = итог сервера 1040 ₽, код `C-001`, статус `new`;
-  - 3-й отзыв подряд → 429 и сообщение «Слишком часто. Попробуйте снова через 4 мин.», локально не добавлен;
+  - 3-я анкета подряд → 429 и сообщение о слишком частой отправке, локально не добавлена;
   - вход кассира: локальный `2468` в API-режиме отклонён, серверный `654321` принят; смена статуса → «Готовится»; у гостя в «Моих заказах» статус обновился на «Готовится»;
   - статистика: 3 ответа, 67% / 67%, диаграммы и топ имён, без анкет и имён гостей;
   - XSS-payload в `qty/name/phone/opts/status/pickup` — 0 срабатываний, 0 внедрённых узлов;

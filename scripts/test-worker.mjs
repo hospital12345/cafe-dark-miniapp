@@ -49,8 +49,8 @@ await test('404 on unknown path and 503 without KV', async () => {
 });
 
 await test('CORS allowlist: allowed origin echoed, foreign origin blocked', async () => {
-  const ok = await call('GET', '/api?resource=reviews');
-  assert.equal(ok.res.status, 200);
+  const ok = await call('GET', '/api');
+  assert.equal(ok.res.status, 405);
   assert.equal(ok.res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
   assert.equal(ok.res.headers.get('X-Content-Type-Options'), 'nosniff');
   const bad = await call('POST', '/api', { action: 'create' }, { origin: 'https://evil.example' });
@@ -105,17 +105,12 @@ await test('statuses: public lookup requires matching id + code and returns no P
   assert.equal(wrong.data.statuses.length, 0);
 });
 
-await test('reviews: public create + public list without PII', async () => {
-  const before = await call('GET', '/api?resource=reviews');
-  assert.equal(before.data.reviews.length, 0);
+await test('reviews API removed: internal reviews not accepted', async () => {
   const r = await call('POST', '/api', { action: 'review', review: { author: 'Аня', rating: 5, text: 'Очень вкусный кофе!' } }, { ip: '10.0.0.2' });
-  assert.equal(r.res.status, 200);
-  assert.ok(r.data.review.id.startsWith('r'));
-  const after = await call('GET', '/api?resource=reviews');
-  assert.equal(after.data.reviews.length, 1);
-  assert.equal(after.data.reviews[0].text, 'Очень вкусный кофе!');
-  const bad = await call('POST', '/api', { action: 'review', review: { rating: 5, text: 'ok' } }, { ip: '10.0.0.3' });
-  assert.equal(bad.data.error, 'bad_review');
+  assert.equal(r.res.status, 400);
+  assert.equal(r.data.error, 'unknown_action');
+  const get = await call('GET', '/api?resource=reviews');
+  assert.equal(get.res.status, 405);
 });
 
 await test('survey: public create only, no public read', async () => {
@@ -123,7 +118,7 @@ await test('survey: public create only, no public read', async () => {
   assert.equal(r.res.status, 200);
   assert.ok(r.data.survey.id.startsWith('s'));
   const get = await call('GET', '/api');
-  assert.equal(get.res.status, 404);
+  assert.equal(get.res.status, 405);
 });
 
 await test('admin auth: fail closed without env, rate limited, token required', async () => {
@@ -174,7 +169,7 @@ await test('status: admin-only, validates whitelist, customer sees new status', 
   assert.equal(cust.data.statuses[0].status, 'ready');
 });
 
-await test('rate limits: orders, reviews, surveys return 429 per IP', async () => {
+await test('rate limits: orders and surveys return 429 per IP', async () => {
   const orderBody = { action: 'create', order: { name: 'Тест', phone: '+79001234567', items: [{ id: 'donut', qty: 1 }] } };
   for (let i = 0; i < 5; i++) {
     const r = await call('POST', '/api', orderBody, { ip: '10.0.0.9' });
@@ -185,17 +180,20 @@ await test('rate limits: orders, reviews, surveys return 429 per IP', async () =
   assert.equal(sixth.data.error, 'rate_limited');
   assert.ok(Number(sixth.res.headers.get('Retry-After')) > 0);
 
+  const surveyBody = { action: 'survey', survey: { q1: 'Редко', q4: 'Нет, всегда доволен(а)', q6: 'Нет, всегда доволен(а)' } };
   for (let i = 0; i < 2; i++) {
-    const r = await call('POST', '/api', { action: 'review', review: { author: 'Гость', rating: 5, text: 'Проверка лимита отзывов' } }, { ip: '10.0.0.10' });
+    const r = await call('POST', '/api', surveyBody, { ip: '10.0.0.10' });
     assert.equal(r.res.status, 200);
   }
-  assert.equal((await call('POST', '/api', { action: 'review', review: { author: 'Гость', rating: 5, text: 'Проверка лимита отзывов' } }, { ip: '10.0.0.10' })).res.status, 429);
+  const thirdSurvey = await call('POST', '/api', surveyBody, { ip: '10.0.0.10' });
+  assert.equal(thirdSurvey.res.status, 429);
+  assert.equal(thirdSurvey.data.error, 'rate_limited');
 });
 
 await test('request hardening: size limit, content-type, bad JSON, unknown action', async () => {
-  const big = await call('POST', '/api', { action: 'review', pad: 'x'.repeat(20000) }, { ip: '10.0.0.11' });
+  const big = await call('POST', '/api', { action: 'survey', pad: 'x'.repeat(20000) }, { ip: '10.0.0.11' });
   assert.equal(big.res.status, 413);
-  const ct = await call('POST', '/api', { action: 'review' }, { ip: '10.0.0.11', contentType: 'text/plain' });
+  const ct = await call('POST', '/api', { action: 'survey' }, { ip: '10.0.0.11', contentType: 'text/plain' });
   assert.equal(ct.res.status, 415);
   const badJson = await call('POST', '/api', '{not json', { ip: '10.0.0.11' });
   assert.equal(badJson.res.status, 400);
