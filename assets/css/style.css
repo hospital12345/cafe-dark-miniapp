@@ -2064,23 +2064,6 @@ a.contact-main:hover { text-decoration: underline; text-underline-offset: 3px; }
   font-weight: 500;
 }
 
-/* ---------- Профиль: вход для сотрудников ---------- */
-.profile-foot { display: flex; flex-direction: column; gap: 10px; }
-.profile-staff {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  align-self: center;
-  padding: 8px 12px;
-  border-radius: 12px;
-  font-size: 13px;
-  color: var(--muted);
-  transition: color 0.16s ease;
-}
-.profile-staff:hover { color: var(--text-soft); }
-.profile-staff svg { width: 15px; height: 15px; }
-
 /* ---------- Панель кассира ---------- */
 .admin-login {
   display: flex;
@@ -2513,7 +2496,11 @@ a.admin-tab:hover { color: var(--text); border-color: var(--line-strong); }
 .yandex-reviews-link { height: 46px; font-size: 14px; }
 .yandex-reviews--page { padding: 16px 16px 18px; }
 .yandex-reviews--page .yandex-reviews-link { height: 52px; font-size: 14.5px; }
-.yandex-widget--page { height: clamp(360px, 62vh, 580px); }
+/* Виджет Яндекса — один высокий iframe на все комментарии:
+   у самого виджета body{overflow:hidden} и height:100vh, поэтому внутренний скролл
+   недоступен; высота 820px вмещает все отзывы (до 3 шт. + кнопка «Все отзывы»),
+   а листается уже сама страница приложения. */
+.yandex-widget--page { height: 820px; min-height: 820px; touch-action: pan-y; }
 .yandex-reviews-note { font-size: 12.5px; line-height: 1.5; color: var(--muted); text-align: center; text-wrap: pretty; }
 
 /* ---------- Статистика по опросу ---------- */

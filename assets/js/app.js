@@ -1613,7 +1613,6 @@
         '</div>' +
         '<div class="profile-foot">' +
           '<button type="button" class="btn btn-cream btn-block" data-action="sheet-logout">Выйти</button>' +
-          '<a class="profile-staff" href="#/admin">' + icon('lock') + 'Панель кассира</a>' +
         '</div>' +
       '</div>';
   }
@@ -2714,10 +2713,19 @@
   window.addEventListener('popstate', handleRouteChange);
   window.addEventListener('hashchange', handleRouteChange);
 
+  var initialHash = location.hash;
+  if (!initialHash) {
+    initialHash = '#/home';
+    try {
+      var initQuery = new URLSearchParams(location.search);
+      if (initQuery.get('admin') === '1' || initQuery.get('route') === 'admin') initialHash = '#/admin';
+      else if (initQuery.get('route') === 'admin-stats') initialHash = '#/admin-stats';
+    } catch (e) {}
+  }
   try {
-    history.replaceState({ cafeApp: true, depth: 0 }, '', location.hash || '#/home');
+    history.replaceState({ cafeApp: true, depth: 0 }, '', initialHash);
   } catch (e) {
-    if (!location.hash) location.hash = '#/home';
+    if (!location.hash) location.hash = initialHash;
   }
   state.route = parseRoute();
   state.searchOpen = state.route.name === 'menu' && !!String(state.route.params.q || '').trim();
