@@ -806,7 +806,7 @@
         '<div class="home-bg" aria-hidden="true"></div>' +
         '<div class="home-steam" aria-hidden="true"></div>' +
         '<div class="home-top">' +
-          '<button type="button" class="glass-btn" data-nav="#/profile" aria-label="Профиль">' + icon('user') + '</button>' +
+          '<button type="button" class="glass-btn" data-nav="#/profile" aria-label="Мой профиль">' + icon('user') + '</button>' +
         '</div>' +
         '<div class="home-brand">' +
           '<img class="home-logo" src="assets/img/logo.png" width="136" height="136" alt="Логотип кофейни «Кофе и десерты»" fetchpriority="high">' +
@@ -1295,7 +1295,9 @@
       var title = q ? 'Ничего не найдено' : 'Заказов нет';
       var text = q
         ? 'По запросу «' + esc(q) + '» заказов нет. Попробуйте номер без буквы или имя гостя.'
-        : (state.adminFilter === 'all' ? 'Как только гость оформит заказ, он появится здесь.' : 'В этом разделе пока пусто. Новые заказы появятся здесь сразу.');
+        : (!apiConfigured() && !state.orders.length
+          ? 'Локальный режим: заказы видны только в этом браузере. Заказ, оформленный в VK-приложении, появится здесь после подключения общего API (ordersApiUrl).'
+          : (state.adminFilter === 'all' ? 'Как только гость оформит заказ, он появится здесь.' : 'В этом разделе пока пусто. Новые заказы появятся здесь сразу.'));
       return '<div class="admin-empty">' +
         '<div class="empty-icon">' + icon('chat') + '</div>' +
         '<p class="admin-empty-title">' + title + '</p>' +
