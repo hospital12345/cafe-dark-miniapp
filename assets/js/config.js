@@ -28,12 +28,11 @@ window.CAFE_CONFIG = {
   /* Необязательно: вебхук для ответов на опрос (POST JSON) */
   surveyWebhookUrl: '',
 
-  /* Необязательно: адрес общего API (пример — server/orders-worker.js).
-     Указывайте URL вида https://<worker>.<login>.workers.dev/api
+  /* Адрес общего API (Cloudflare Worker из server/orders-worker.js).
      Код кассира и сессия проверяются на сервере (переменные воркера
      ADMIN_PIN и SESSION_SECRET), в клиенте они не хранятся.
      Пусто — приложение работает локально в этом браузере. */
-  ordersApiUrl: '',
+  ordersApiUrl: 'https://cafe-orders.cafe-dark-miniapp.workers.dev/api',
 
   /* Только для локального режима (когда ordersApiUrl пуст): SHA-256 от кода входа
      в панель кассира. По умолчанию это хэш от '2468' — поменяйте на свой!
