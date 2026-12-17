@@ -1315,6 +1315,7 @@ a.contact-main:hover { text-decoration: underline; text-underline-offset: 3px; }
 .field input:focus { border-color: rgba(240, 220, 192, 0.55); box-shadow: 0 0 0 3px rgba(232, 220, 200, 0.12); }
 .field input[aria-invalid='true'] { border-color: rgba(224, 160, 144, 0.75); }
 .field-error { font-size: 13px; line-height: 1.4; color: var(--danger); }
+.field-error.is-info { color: var(--muted); }
 .sheet form .btn { margin-top: 4px; height: 52px; }
 .sheet-cancel {
   display: block;

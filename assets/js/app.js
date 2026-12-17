@@ -484,13 +484,27 @@
       var url = urls[idx];
       var headers = { 'Content-Type': 'application/json' };
       if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
-      var request = fetch(url, {
+      var controller = null, timer = null;
+      var fetchOpts = {
         method: 'POST',
         headers: headers,
         body: JSON.stringify(payload),
         cache: 'no-store'
-      });
+      };
+      if (window.AbortController) {
+        controller = new AbortController();
+        fetchOpts.signal = controller.signal;
+        timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, 15000);
+      }
+      var request;
+      try {
+        request = fetch(url, fetchOpts);
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        return tryUrl(idx + 1);
+      }
       return Promise.resolve(request).then(function (res) {
+        if (timer) clearTimeout(timer);
         rememberApiUrl(url);
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok || data.ok === false) {
@@ -503,7 +517,8 @@
           return data;
         });
       }, function () {
-        // сетевая ошибка/домен недоступен — пробуем резервный адрес API
+        if (timer) clearTimeout(timer);
+        // сетевая ошибка/таймаут/домен недоступен — пробуем резервный адрес API
         return tryUrl(idx + 1);
       });
     }
@@ -2560,10 +2575,14 @@
     function fail(msg) {
       err.textContent = msg;
       err.hidden = false;
+      err.classList.remove('is-info');
       input.setAttribute('aria-invalid', 'true');
       input.value = '';
       input.focus();
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Войти';
+      }
       haptic('light');
     }
     function succeed(token) {
@@ -2594,10 +2613,18 @@
 
     if (apiConfigured()) {
       if (!val) { fail('Введите код доступа.'); return; }
-      if (btn) btn.disabled = true;
+      err.textContent = 'Соединяемся с сервером…';
+      err.hidden = false;
+      err.classList.add('is-info');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Входим…';
+      }
       apiRequest({ action: 'admin-login', pin: val }, { noAuth: true }).then(function (data) {
         if (btn) btn.disabled = false;
         if (!data || !data.token) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
+        err.hidden = true;
+        err.classList.remove('is-info');
         succeed(data.token);
       }).catch(function (e) {
         fail(apiUserMessage(e, 'Не удалось войти. Попробуйте ещё раз.'));
