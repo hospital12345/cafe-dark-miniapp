@@ -17,7 +17,7 @@ class MockKV {
 }
 
 const ORIGIN = 'https://prod-app54970587-test123.pages-ac.vk-apps.ru';
-const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789' };
+const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', CASHIER_PIN: '135790', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789' };
 
 async function call(method, pathName, body, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
@@ -156,6 +156,42 @@ await test('admin-state: returns orders + surveys only with valid token', async 
   assert.equal(r.data.reviews, undefined);
 });
 
+await test('roles: cashier sees only orders and statuses; statistics/management forbidden', async () => {
+  const login = await call('POST', '/api', { action: 'admin-login', pin: '135790' }, { ip: '10.0.0.16' });
+  assert.equal(login.res.status, 200, JSON.stringify(login.data));
+  assert.equal(login.data.role, 'cashier');
+  assert.ok(login.data.token);
+  const ch = { ip: '10.0.0.16', headers: { Authorization: 'Bearer ' + login.data.token } };
+  const state = await call('POST', '/api', { action: 'admin-state' }, ch);
+  assert.equal(state.res.status, 200);
+  assert.equal(state.data.role, 'cashier');
+  assert.equal(state.data.orders.length, 1);
+  assert.equal(state.data.surveys, undefined);
+  assert.equal(state.data.catalog, undefined);
+  const save = await call('POST', '/api', { action: 'admin-save-content', menu: [], offers: [] }, ch);
+  assert.equal(save.res.status, 403);
+  assert.equal(save.data.error, 'forbidden');
+  const up = await call('POST', '/api', { action: 'admin-upload-image', dataUrl: 'data:image/png;base64,AAAA' }, ch);
+  assert.equal(up.res.status, 403);
+  // статус заказа кассир менять может
+  const st = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'preparing' }, ch);
+  assert.equal(st.res.status, 200, JSON.stringify(st.data));
+  assert.equal(st.data.order.status, 'preparing');
+  // вернём как было для следующих тестов
+  const back = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'new' }, ch);
+  assert.equal(back.res.status, 200);
+  // без CASHIER_PIN вход кассира закрыт
+  const noCashier = await call('POST', '/api', { action: 'admin-login', pin: '135790' }, { env: { ...env, CASHIER_PIN: '' }, ip: '10.0.0.17' });
+  assert.equal(noCashier.res.status, 401);
+  // владелец получает полный доступ
+  const owner = await call('POST', '/api', { action: 'admin-login', pin: '654321' }, { ip: '10.0.0.18' });
+  assert.equal(owner.data.role, 'admin');
+  const ownerState = await call('POST', '/api', { action: 'admin-state' }, { ip: '10.0.0.18', headers: { Authorization: 'Bearer ' + owner.data.token } });
+  assert.equal(ownerState.data.role, 'admin');
+  assert.ok(Array.isArray(ownerState.data.surveys));
+  assert.ok(ownerState.data.catalog);
+});
+
 await test('catalog: public read, admin-only save, offer date/active filtering, sanitization', async () => {
   const before = await call('POST', '/api', { action: 'catalog' });
   assert.equal(before.res.status, 200);
@@ -265,7 +301,7 @@ await test('status: admin-only, validates whitelist, customer sees new status', 
   const ok = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'ready' }, { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } });
   assert.equal(ok.res.status, 200);
   assert.equal(ok.data.order.status, 'ready');
-  assert.equal(ok.data.order.history.length, 2);
+  assert.ok(ok.data.order.history.length >= 2);
   const cust = await call('POST', '/api', { action: 'statuses', orders: [{ id: createdOrder.id, code: createdOrder.code }] });
   assert.equal(cust.data.statuses[0].status, 'ready');
 });

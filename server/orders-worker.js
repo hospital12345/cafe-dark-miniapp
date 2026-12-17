@@ -10,7 +10,8 @@
    3. Settings → Bindings → Add → KV namespace:
         Variable name: CAFE_DATA, KV namespace: созданный выше.
       Settings → Variables and Secrets → Add:
-        ADMIN_PIN      — код кассира (минимум 6 символов, не 2468);
+        ADMIN_PIN      — код владельца (минимум 6 символов, не 2468);
+        CASHIER_PIN    — код кассира (минимум 6 символов; без него вход кассира закрыт);
         SESSION_SECRET — длинная случайная строка (32+ символа, например
                          `openssl rand -hex 32` или пароль-менеджер);
         ALLOWED_ORIGINS — необязательно: дополнительные Origin через запятую
@@ -32,7 +33,7 @@ const MAX_SURVEYS = 500;
 const TOKEN_TTL_SEC = 12 * 60 * 60;
 const ALLOWED_STATUSES = ['new', 'preparing', 'ready', 'done', 'canceled'];
 
-/* Лимиты по IP (хэш IP хранится в KV, сырой IP не сохраняем). */
+/* Лимиты по IP (счётчики в памяти изолята, сырой IP никуда не сохраняем). */
 const RATE_LIMITS = {
   'create':        { limit: 5,   window: 120 }, // заказы: 5 за 2 минуты с IP
   'survey':        { limit: 2,   window: 900 }, // анкеты: 2 за 15 минут
@@ -356,39 +357,46 @@ async function saveState(env, state) {
   await env.CAFE_DATA.put('state', JSON.stringify(state));
 }
 
-/* ---------- сессия кассира ---------- */
-async function issueToken(env) {
+/* ---------- сессия сотрудника: роль admin (владелец) или cashier (кассир) ---------- */
+async function issueToken(env, role) {
   const exp = Math.floor(Date.now() / 1000) + TOKEN_TTL_SEC;
-  const payload = 'v1.' + exp;
+  const payload = 'v1.' + role + '.' + exp;
   return payload + '.' + await hmacHex(env.SESSION_SECRET, payload);
 }
+/* Возвращает 'admin' | 'cashier' | '' (недействительный токен). */
 async function verifyAdmin(request, env) {
-  if (!env.SESSION_SECRET) return false;
+  if (!env.SESSION_SECRET) return '';
   const auth = request.headers.get('Authorization') || '';
-  if (auth.indexOf('Bearer ') !== 0) return false;
+  if (auth.indexOf('Bearer ') !== 0) return '';
   const token = auth.slice(7).trim();
   const parts = token.split('.');
-  if (parts.length !== 3 || parts[0] !== 'v1') return false;
-  const exp = Number(parts[1]);
-  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
-  const expected = await hmacHex(env.SESSION_SECRET, 'v1.' + parts[1]);
-  return timingSafeEqual(parts[2], expected);
+  if (parts.length !== 4 || parts[0] !== 'v1') return '';
+  const role = parts[1];
+  if (role !== 'admin' && role !== 'cashier') return '';
+  const exp = Number(parts[2]);
+  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return '';
+  const expected = await hmacHex(env.SESSION_SECRET, 'v1.' + role + '.' + parts[2]);
+  if (!timingSafeEqual(parts[3], expected)) return '';
+  return role;
 }
 
 /* ---------- rate limit ---------- */
+/* Счётчики храним в памяти изолята воркера, а не в KV: так каждый опрос
+   (меню, заказы, статусы) не тратит квоту записей KV и не плодит файлы. */
+const RATE_MEM = new Map();
 async function rateLimit(env, action, request) {
   const cfg = RATE_LIMITS[action];
   if (!cfg) return { ok: true };
-  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  const ipHash = await hashIp(ip);
+  const ip = request.headers.get('X-Cafe-Client-IP') || request.headers.get('CF-Connecting-IP') || 'unknown';
   const nowSec = Math.floor(Date.now() / 1000);
   const bucket = Math.floor(nowSec / cfg.window);
-  const key = 'rl:' + action + ':' + ipHash + ':' + bucket;
-  const current = cleanInt(await env.CAFE_DATA.get(key), 0, 1000000, 0);
+  const key = action + ':' + ip + ':' + bucket;
+  if (RATE_MEM.size > 5000) RATE_MEM.clear();
+  const current = RATE_MEM.get(key) || 0;
   if (current >= cfg.limit) {
     return { ok: false, retryAfter: (bucket + 1) * cfg.window - nowSec };
   }
-  await env.CAFE_DATA.put(key, String(current + 1), { expirationTtl: Math.max(60, cfg.window * 2) });
+  RATE_MEM.set(key, current + 1);
   return { ok: true };
 }
 
@@ -402,8 +410,14 @@ async function handlePost(body, request, env, origin, nowMs) {
     const rl = await rateLimit(env, 'admin-login', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const pin = cleanStr(body.pin, 64);
-    if (!timingSafeEqual(pin, String(env.ADMIN_PIN))) return fail('invalid_pin', 401, origin, env);
-    return json({ ok: true, token: await issueToken(env), expiresIn: TOKEN_TTL_SEC }, 200, origin, env);
+    let role = '';
+    if (timingSafeEqual(pin, String(env.ADMIN_PIN))) {
+      role = 'admin';
+    } else if (env.CASHIER_PIN && String(env.CASHIER_PIN).length >= 6 && timingSafeEqual(pin, String(env.CASHIER_PIN))) {
+      role = 'cashier';
+    }
+    if (!role) return fail('invalid_pin', 401, origin, env);
+    return json({ ok: true, token: await issueToken(env, role), role: role, expiresIn: TOKEN_TTL_SEC }, 200, origin, env);
   }
 
   if (action === 'create') {
@@ -514,13 +528,22 @@ async function handlePost(body, request, env, origin, nowMs) {
   }
 
   if (action === 'admin-state' || action === 'status' || action === 'admin-save-content' || action === 'admin-upload-image') {
-    if (!(await verifyAdmin(request, env))) return fail('unauthorized', 401, origin, env);
+    const role = await verifyAdmin(request, env);
+    if (!role) return fail('unauthorized', 401, origin, env);
     const rl = await rateLimit(env, action, request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const state = await readState(env);
 
     if (action === 'admin-state') {
-      return json({ ok: true, orders: state.orders, surveys: state.surveys, catalog: state.catalog }, 200, origin, env);
+      if (role === 'admin') {
+        return json({ ok: true, role: 'admin', orders: state.orders, surveys: state.surveys, catalog: state.catalog }, 200, origin, env);
+      }
+      // кассир видит только заказы; статистика и управление ему недоступны
+      return json({ ok: true, role: 'cashier', orders: state.orders }, 200, origin, env);
+    }
+
+    if ((action === 'admin-upload-image' || action === 'admin-save-content') && role !== 'admin') {
+      return fail('forbidden', 403, origin, env);
     }
 
     if (action === 'admin-upload-image') {
@@ -532,7 +555,7 @@ async function handlePost(body, request, env, origin, nowMs) {
       if (b64.length > 1800000) return fail('image_too_large', 413, origin, env);
       const imgId = 'img-' + nowMs.toString(36) + toHex(crypto.getRandomValues(new Uint8Array(4)));
       await env.CAFE_DATA.put('img:' + imgId, JSON.stringify({ mime: m[1], b64: b64 }));
-      const originUrl = new URL(request.url).origin;
+      const originUrl = request.headers.get('X-Cafe-Public-Origin') || new URL(request.url).origin;
       return json({ ok: true, url: originUrl + '/api/image?id=' + imgId }, 200, origin, env);
     }
 

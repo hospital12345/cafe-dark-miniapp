@@ -96,6 +96,7 @@
     surveySent: false,
     adminAuthed: false,
     adminToken: '',
+    adminRole: '',
     adminOrders: [],
     adminSurveys: [],
     adminFilter: 'active',
@@ -114,11 +115,16 @@
 
   try {
     state.adminToken = sessionStorage.getItem('cafe_admin_token') || '';
-    if (CFG.ordersApiUrl) state.adminAuthed = !!state.adminToken;
-    else state.adminAuthed = sessionStorage.getItem('cafe_admin_ok') === '1' && !!CFG.adminPinHash;
+    state.adminRole = sessionStorage.getItem('cafe_admin_role') || '';
+    if (CFG.ordersApiUrl) state.adminAuthed = !!(state.adminToken && (state.adminRole === 'admin' || state.adminRole === 'cashier'));
+    else {
+      state.adminAuthed = sessionStorage.getItem('cafe_admin_ok') === '1' && !!CFG.adminPinHash;
+      if (state.adminAuthed) state.adminRole = 'admin';
+    }
   } catch (e) {
     state.adminAuthed = false;
     state.adminToken = '';
+    state.adminRole = '';
   }
 
   if (!Array.isArray(state.cart)) state.cart = [];
@@ -211,6 +217,7 @@
     if (code === 'origin_not_allowed') return 'Запрос отклонён. Обновите страницу и попробуйте ещё раз.';
     if (code === 'admin_not_configured') return 'Вход в панель на сервере не настроен (ADMIN_PIN / SESSION_SECRET).';
     if (code === 'invalid_pin') return 'Неверный код доступа. Попробуйте ещё раз.';
+    if (code === 'forbidden') return 'Недостаточно прав: действие доступно только владельцу.';
     if (code === 'name_required') return 'Укажите имя — минимум 2 символа.';
     if (code === 'phone_invalid') return 'Проверьте номер телефона: нужно 10–15 цифр.';
     if (code === 'bad_items' || code === 'bad_order') return 'Не удалось проверить состав заказа. Обновите корзину и попробуйте снова.';
@@ -709,6 +716,7 @@
   }
   function adminSessionExpired() {
     state.adminToken = '';
+    state.adminRole = '';
     state.adminAuthed = false;
     state.adminOrders = [];
     state.adminSurveys = [];
@@ -718,6 +726,7 @@
     stopPolling();
     try {
       sessionStorage.removeItem('cafe_admin_token');
+      sessionStorage.removeItem('cafe_admin_role');
       sessionStorage.removeItem('cafe_admin_ok');
     } catch (e) {}
     if (state.route.name === 'admin' || state.route.name === 'admin-stats' || state.route.name === 'admin-surveys' || state.route.name === 'admin-manage') {
@@ -814,11 +823,13 @@
         stopPolling();
       }
     } else if (name === 'admin-stats' || name === 'admin-surveys' || name === 'admin-manage') {
-      if (apiConfigured()) {
-        if (state.adminToken) loadAdminState();
-      } else {
-        reloadOrders();
-        reloadSurveys();
+      if (state.adminRole === 'admin') {
+        if (apiConfigured()) {
+          if (state.adminToken) loadAdminState();
+        } else {
+          reloadOrders();
+          reloadSurveys();
+        }
       }
       stopPolling();
     } else {
@@ -1659,7 +1670,7 @@
   function adminLoginHTML() {
     return '' +
       '<div class="screen screen--admin">' +
-        topbar({ title: 'Панель кассира', left: true, fallback: '#/profile' }) +
+        topbar({ title: 'Панель сотрудников', left: true, fallback: '#/profile' }) +
         '<div class="admin-login">' +
           '<div class="admin-login-ico">' + icon('lock') + '</div>' +
           '<h2 class="admin-login-title">Вход для сотрудников</h2>' +
@@ -1829,7 +1840,23 @@
     var keys = document.getElementById('admin-keys');
     if (keys) keys.innerHTML = adminKeysHTML();
   }
+  function isAdminOnlyRoute(name) {
+    return name === 'admin-stats' || name === 'admin-surveys' || name === 'admin-manage';
+  }
+  function adminForbiddenHTML() {
+    return '' +
+      '<div class="screen screen--responses decor">' +
+        topbar({ title: 'Доступ ограничен', left: true, fallback: '#/admin' }) +
+        '<div class="admin-empty">' +
+          '<div class="empty-icon">' + icon('lock') + '</div>' +
+          '<p class="admin-empty-title">Только для владельца</p>' +
+          '<p class="empty-text">Статистика и управление доступны администратору. Кассир может работать только с заказами.</p>' +
+          '<a class="btn btn-cream" href="#/admin">К заказам</a>' +
+        '</div>' +
+      '</div>';
+  }
   function adminTabsHTML(active) {
+    if (state.adminRole !== 'admin') return '';
     var statsCount = adminSurveyList().length;
     var count = statsCount ? '<span class="admin-tab-count">' + statsCount + '</span>' : '';
     var ordersTab = active === 'orders'
@@ -1845,10 +1872,11 @@
   }
   function adminHTML() {
     if (!state.adminAuthed) return adminLoginHTML();
-    var right = '<button type="button" class="icon-btn" data-action="admin-logout" aria-label="Выйти из панели кассира">' + icon('lock') + '</button>';
+    var isOwner = state.adminRole === 'admin';
+    var right = '<button type="button" class="icon-btn" data-action="admin-logout" aria-label="' + (isOwner ? 'Выйти из панели владельца' : 'Выйти из панели кассира') + '">' + icon('lock') + '</button>';
     return '' +
       '<div class="screen screen--admin">' +
-        topbar({ title: 'Панель кассира', left: true, fallback: '#/profile', right: right }) +
+        topbar({ title: isOwner ? 'Панель владельца' : 'Панель кассира', left: true, fallback: '#/profile', right: right }) +
         '<div class="admin-body">' +
           '<div class="admin-tools">' +
             adminTabsHTML('orders') +
@@ -1935,6 +1963,7 @@
   }
   function adminStatsHTML() {
     if (!state.adminAuthed) return adminLoginHTML();
+    if (state.adminRole !== 'admin') return adminForbiddenHTML();
     var s = adminStatsData();
     var right = '<button type="button" class="icon-btn" data-action="admin-refresh" aria-label="Обновить статистику">' + icon('refresh') + '</button>';
     var body;
@@ -2071,6 +2100,7 @@
   }
   function adminManageHTML() {
     if (!state.adminAuthed) return adminLoginHTML();
+    if (state.adminRole !== 'admin') return adminForbiddenHTML();
     var right = '<button type="button" class="icon-btn" data-action="admin-refresh" aria-label="Обновить данные">' + icon('refresh') + '</button>';
     var tab = state.manageTab === 'menu' ? 'menu' : 'offers';
     var body;
@@ -3036,8 +3066,9 @@
       }
       haptic('light');
     }
-    function succeed(token) {
+    function succeed(token, role) {
       state.adminToken = token || '';
+      state.adminRole = role === 'cashier' ? 'cashier' : 'admin';
       state.adminAuthed = true;
       state.adminOrders = [];
       state.adminSurveys = [];
@@ -3047,9 +3078,15 @@
       unlockAnnouncements();
       try {
         sessionStorage.setItem('cafe_admin_ok', '1');
+        sessionStorage.setItem('cafe_admin_role', state.adminRole);
         if (token) sessionStorage.setItem('cafe_admin_token', token);
         else sessionStorage.removeItem('cafe_admin_token');
       } catch (e) {}
+      if (state.adminRole !== 'admin' && isAdminOnlyRoute(state.route.name)) {
+        try { history.replaceState(history.state, '', '#/admin'); } catch (e) { location.hash = '#/admin'; }
+        state.route = parseRoute();
+        state.renderedHash = location.hash;
+      }
       haptic('medium');
       render();
       view.scrollTop = 0;
@@ -3076,7 +3113,7 @@
         if (!data || !data.token) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
         err.hidden = true;
         err.classList.remove('is-info');
-        succeed(data.token);
+        succeed(data.token, data.role === 'cashier' ? 'cashier' : 'admin');
       }).catch(function (e) {
         fail(apiUserMessage(e, 'Не удалось войти. Попробуйте ещё раз.'));
       });
@@ -3091,7 +3128,7 @@
     if (btn) btn.disabled = true;
     sha256Hex(val).then(function (hash) {
       if (btn) btn.disabled = false;
-      if (hash === String(CFG.adminPinHash).toLowerCase()) succeed('');
+      if (hash === String(CFG.adminPinHash).toLowerCase()) succeed('', 'admin');
       else fail('Неверный код доступа. Попробуйте ещё раз.');
     }).catch(function () {
       fail('Не удалось проверить код в этом браузере. Откройте приложение по HTTPS.');
@@ -3847,6 +3884,7 @@
         stopPolling();
         state.adminAuthed = false;
         state.adminToken = '';
+        state.adminRole = '';
         state.adminOrders = [];
         state.adminSurveys = [];
         state.adminOrdersLoaded = false;
@@ -3857,6 +3895,7 @@
         try {
           sessionStorage.removeItem('cafe_admin_ok');
           sessionStorage.removeItem('cafe_admin_token');
+          sessionStorage.removeItem('cafe_admin_role');
         } catch (err3) {}
         render();
         view.scrollTop = 0;
