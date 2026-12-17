@@ -317,10 +317,11 @@
     );
   }
   function isValidImageValue(v) { return isPresetImage(v) || isCustomImageUrl(v); }
-  function imageUrl(v) {
-    if (!v) return 'assets/img/cheesecake-assorti.jpg';
+  function imageUrl(v, variant) {
+    if (!v) return 'assets/img/cheesecake-assorti.webp';
     if (/^(https?:|data:image\/)/i.test(v)) return v;
-    return 'assets/img/' + v + '.jpg';
+    if (variant === 'thumb') return 'assets/img/thumbs/' + v + '.webp';
+    return 'assets/img/' + v + '.webp';
   }
   function sanitizeClientOptions(list) {
     var out = [];
@@ -1111,7 +1112,7 @@
     return '' +
       '<article class="upsell-card">' +
         '<a class="upsell-link" href="#/item/' + encodeURIComponent(item.id) + '" aria-label="' + esc(item.name) + ', ' + esc(money(item.price)) + ' — подробнее">' +
-          '<img class="upsell-img" src="' + esc(imageUrl(item.thumb || item.img)) + '" width="132" height="96" alt="" loading="lazy">' +
+          '<img class="upsell-img" src="' + esc(imageUrl(item.thumb || item.img, 'thumb')) + '" width="132" height="96" alt="" loading="lazy" decoding="async">' +
           '<span class="upsell-name">' + esc(item.name) + '</span>' +
           '<span class="upsell-price">' + (item.options && item.options.length ? 'от ' : '') + esc(money(item.price)) + '</span>' +
         '</a>' +
@@ -1262,7 +1263,7 @@
           '<button type="button" class="glass-btn" data-nav="#/profile" aria-label="Мой профиль">' + icon('user') + '</button>' +
         '</div>' +
         '<div class="home-brand">' +
-          '<img class="home-logo" src="assets/img/logo.png" width="136" height="136" alt="Логотип кофейни «Кофе и десерты»" fetchpriority="high">' +
+          '<img class="home-logo" src="assets/img/logo.webp" width="136" height="136" alt="Логотип кофейни «Кофе и десерты»" fetchpriority="high">' +
           '<h1 class="home-title">Кофе<br>и Десерты</h1>' +
           '<p class="home-sub">Уютная кофейня рядом с вами ' + icon('heart') + '</p>' +
         '</div>' +
@@ -1275,7 +1276,7 @@
     return '' +
       '<article class="dish" style="--i:' + (index || 0) + '">' +
         '<a class="dish-link" href="#/item/' + encodeURIComponent(item.id) + '" aria-label="' + esc(item.name) + ', ' + esc(money(item.price)) + ' — подробнее">' +
-          '<img class="dish-img" src="' + esc(imageUrl(item.thumb || item.img)) + '" width="80" height="80" alt="" loading="lazy">' +
+          '<img class="dish-img" src="' + esc(imageUrl(item.thumb || item.img, 'thumb')) + '" width="80" height="80" alt="" loading="lazy" decoding="async">' +
           '<span class="dish-text">' +
             '<span class="dish-name">' + esc(item.name) + '</span>' +
             '<span class="dish-price">' + esc(money(item.price)) + '</span>' +
@@ -1320,7 +1321,7 @@
     }
     return '' +
       '<article class="offer-card offer-card--' + (o.type === 'seasonal' ? 'seasonal' : 'promo') + '">' +
-        (hasImg ? '<img class="offer-img" src="' + esc(imageUrl(o.image)) + '" width="260" height="110" alt="" loading="lazy">' : '') +
+        (hasImg ? '<img class="offer-img" src="' + esc(imageUrl(o.image, 'thumb')) + '" width="260" height="110" alt="" loading="lazy" decoding="async">' : '') +
         '<div class="offer-body">' +
           '<div class="offer-top">' +
             '<span class="offer-kind">' + esc(kind) + '</span>' +
@@ -1453,7 +1454,7 @@
     var keyAttr = esc(line.key);
     return '' +
       '<article class="cart-item" style="--i:' + (index || 0) + '">' +
-        '<img class="cart-img" src="' + esc(imageUrl(it.img)) + '" width="80" height="80" alt="" loading="lazy">' +
+        '<img class="cart-img" src="' + esc(imageUrl(it.img, 'thumb')) + '" width="80" height="80" alt="" loading="lazy" decoding="async">' +
         '<div class="cart-info">' +
           '<a class="cart-name" href="#/item/' + encodeURIComponent(it.id) + '">' + esc(it.name) + '</a>' +
           (line.label ? '<div class="cart-opts">' + esc(line.label) + '</div>' : '') +
@@ -1514,7 +1515,7 @@
         topbar({ title: 'О нас', left: true, fallback: '#/home', right: right }) +
         '<div class="about-body">' +
           '<figure class="about-photo">' +
-            '<img src="assets/img/interior.jpg" width="1000" height="818" alt="Интерьер кофейни «Кофе и десерты»: деревянные столики, тёплые лампы и живые растения" loading="lazy">' +
+            '<img src="assets/img/interior.webp" width="1000" height="818" decoding="async" alt="Интерьер кофейни «Кофе и десерты»: деревянные столики, тёплые лампы и живые растения" loading="lazy">' +
           '</figure>' +
           '<p class="about-lead">Небольшая кофейня с большой любовью к кофе, десертам и уюту.</p>' +
           '<p class="about-thanks">Спасибо, что вы с нами ' + icon('heart') + '</p>' +
@@ -2040,7 +2041,7 @@
     var catLabel = CAT_LABELS[it.cat] || it.cat;
     return '' +
       '<article class="manage-card' + (it.hidden ? ' is-hidden' : '') + '">' +
-        '<img class="manage-thumb" src="' + esc(imageUrl(it.thumb || it.img)) + '" width="56" height="56" alt="" loading="lazy">' +
+        '<img class="manage-thumb" src="' + esc(imageUrl(it.thumb || it.img, 'thumb')) + '" width="56" height="56" alt="" loading="lazy" decoding="async">' +
         '<div class="manage-info">' +
           '<div class="manage-name">' + esc(it.name) + '</div>' +
           '<div class="manage-meta">' + esc(catLabel) + ' · ' + esc(money(it.price)) + (it.hidden ? ' · скрыто' : '') + '</div>' +
@@ -2057,7 +2058,7 @@
     return '' +
       '<article class="manage-card manage-card--offer' + (o.active === false ? ' is-hidden' : '') + '">' +
         (o.image
-          ? '<img class="manage-thumb" src="' + esc(imageUrl(o.image)) + '" width="56" height="56" alt="" loading="lazy">'
+          ? '<img class="manage-thumb" src="' + esc(imageUrl(o.image, 'thumb')) + '" width="56" height="56" alt="" loading="lazy" decoding="async">'
           : '<span class="manage-thumb manage-thumb--empty" aria-hidden="true">' + icon('star') + '</span>') +
         '<div class="manage-info">' +
           '<div class="manage-name">' + esc(o.title) + '</div>' +
@@ -2161,7 +2162,7 @@
         (items.length
           ? '<div class="preview-dishes">' + items.slice(0, 8).map(function (it) {
               return '<div class="preview-dish">' +
-                '<img src="' + esc(imageUrl(it.thumb || it.img)) + '" width="44" height="44" alt="" loading="lazy">' +
+                '<img src="' + esc(imageUrl(it.thumb || it.img, 'thumb')) + '" width="44" height="44" alt="" loading="lazy" decoding="async">' +
                 '<span class="preview-dish-name">' + esc(it.name) + '</span>' +
                 '<span class="preview-dish-price">' + esc(money(it.price)) + '</span>' +
               '</div>';
@@ -2189,7 +2190,7 @@
     return '' +
       '<div class="img-picker">' +
         '<div class="img-preview-wrap' + (val ? '' : ' is-empty') + '">' +
-          '<img class="img-preview" id="' + prefix + '-img-preview" src="' + (val ? esc(imageUrl(val)) : '') + '" alt=""' + (val ? '' : ' hidden') + '>' +
+          '<img class="img-preview" id="' + prefix + '-img-preview" src="' + (val ? esc(imageUrl(val, 'thumb')) : '') + '" alt=""' + (val ? '' : ' hidden') + '>' +
         '</div>' +
         '<div class="img-picker-controls">' +
           '<input type="hidden" name="' + fieldName + '" id="' + prefix + '-img-value" value="' + esc(val) + '">' +
@@ -2209,7 +2210,7 @@
       if (wrap) wrap.classList.add('is-empty');
     } else {
       img.hidden = false;
-      img.src = imageUrl(value);
+      img.src = imageUrl(value, 'thumb');
       if (wrap) wrap.classList.remove('is-empty');
     }
   }
@@ -2396,7 +2397,7 @@
     var opts = data.options || [];
     return '' +
       '<div class="lp-dish">' +
-        '<img class="lp-img" src="' + esc(imageUrl(data.img || 'cheesecake-assorti')) + '" alt="">' +
+        '<img class="lp-img" src="' + esc(imageUrl(data.img || 'cheesecake-assorti', 'thumb')) + '" alt="">' +
         '<div class="lp-text">' +
           '<div class="lp-name">' + esc(data.name || 'Название блюда') + '</div>' +
           '<div class="lp-desc">' + esc(data.desc || 'Описание появится здесь') + '</div>' +
@@ -2781,7 +2782,7 @@
       '<div class="screen screen--profile decor">' +
         '<button type="button" class="icon-btn glass-btn back-float" data-back data-fallback="#/home" aria-label="Назад">' + icon('back') + '</button>' +
         '<div class="profile-head">' +
-          '<img class="profile-logo" src="assets/img/logo.png" width="144" height="144" alt="Логотип кофейни «Кофе и десерты»">' +
+          '<img class="profile-logo" src="assets/img/logo.webp" width="144" height="144" alt="Логотип кофейни «Кофе и десерты»">' +
           (name ? '<h1 class="profile-name">' + esc(name) + '</h1>' : '<h1 class="sr-only">Профиль</h1>') +
         '</div>' +
         '<div class="profile-menu" role="group" aria-label="Разделы профиля">' +

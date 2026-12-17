@@ -182,7 +182,7 @@ ul { padding: 0; list-style: none; }
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: url('../img/leaves.png') no-repeat right -34px bottom -26px / 252px auto;
+  background: url('../img/leaves.webp') no-repeat right -34px bottom -26px / 252px auto;
   opacity: 0.94;
   filter: drop-shadow(0 16px 22px rgba(0, 0, 0, 0.5));
   transform-origin: 100% 100%;
@@ -327,7 +327,7 @@ ul { padding: 0; list-style: none; }
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  background: #100d0a url('../img/hero.jpg') center 100% / auto 116% no-repeat;
+  background: #100d0a url('../img/hero.webp') center 100% / auto 116% no-repeat;
   animation: heroIn 2.4s cubic-bezier(0.16, 0.68, 0.24, 1) both, heroDrift 18s ease-in-out 2.4s infinite alternate;
   will-change: transform, opacity;
 }
@@ -1101,7 +1101,7 @@ a.contact-main:hover { text-decoration: underline; text-underline-offset: 3px; }
   height: 204px;
   z-index: 0;
   pointer-events: none;
-  background: url('../img/leaves-2.png') center / contain no-repeat;
+  background: url('../img/leaves-2.webp') center / contain no-repeat;
   opacity: 0.88;
   transform-origin: 100% 60%;
   animation: leafSway 11s ease-in-out infinite alternate;
