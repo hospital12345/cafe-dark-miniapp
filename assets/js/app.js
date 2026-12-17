@@ -15,6 +15,37 @@
     cheesecake: 'Чизкейк', medovik: 'Медовик', donut: 'Донат', muffin: 'Маффин', tiramisu: 'Тирамису',
     hero: 'Главное фото', interior: 'Интерьер'
   };
+  var OPTION_PRESETS = [
+    { id: 'size', title: 'Объём', choices: [
+      { id: 'small', label: '250 мл', price: 0, default: true },
+      { id: 'large', label: '350 мл', price: 60, default: false }
+    ] },
+    { id: 'milk', title: 'Молоко', choices: [
+      { id: 'regular', label: 'Обычное', price: 0, default: true },
+      { id: 'lactose', label: 'Безлактозное', price: 30, default: false },
+      { id: 'oat', label: 'Овсяное', price: 40, default: false },
+      { id: 'almond', label: 'Миндальное', price: 40, default: false },
+      { id: 'coconut', label: 'Кокосовое', price: 40, default: false },
+      { id: 'none', label: 'Без молока', price: 0, default: false }
+    ] },
+    { id: 'syrup', title: 'Сироп', choices: [
+      { id: 'none', label: 'Без сиропа', price: 0, default: true },
+      { id: 'vanilla', label: 'Ванильный', price: 40, default: false },
+      { id: 'caramel', label: 'Карамельный', price: 40, default: false },
+      { id: 'hazelnut', label: 'Ореховый', price: 40, default: false },
+      { id: 'salted', label: 'Солёная карамель', price: 40, default: false }
+    ] },
+    { id: 'caffeine', title: 'Крепость', choices: [
+      { id: 'regular', label: 'Обычный', price: 0, default: true },
+      { id: 'decaf', label: 'Без кофеина', price: 0, default: false },
+      { id: 'double', label: 'Двойной эспрессо', price: 60, default: false }
+    ] },
+    { id: 'sugar', title: 'Сахар', choices: [
+      { id: 'none', label: 'Без сахара', price: 0, default: true },
+      { id: 'one', label: '1 ложка', price: 0, default: false },
+      { id: 'two', label: '2 ложки', price: 0, default: false }
+    ] }
+  ];
 
   var view = document.getElementById('view');
   var tabbar = document.getElementById('tabbar');
@@ -73,6 +104,9 @@
     adminLoading: false,
     adminDataSig: '',
     manageBusy: false,
+    manageTab: 'offers',
+    manageCat: 'all',
+    manageQuery: '',
     adminSound: loadJSON(LS.adminSound, true) !== false,
     surveySending: false,
     checkoutSending: false
@@ -262,6 +296,54 @@
   }
 
   /* ---------- каталог: меню, акции и сезонные предложения ---------- */
+  function isPresetImage(v) { return MENU_IMAGES.indexOf(v) >= 0; }
+  function isCustomImageUrl(v) {
+    return typeof v === 'string' && (
+      /^https:\/\/[a-z0-9.-]+\/api\/image\?id=img-[a-z0-9]+$/i.test(v) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api\/image\?id=img-[a-z0-9]+$/i.test(v) ||
+      /^data:image\/(?:jpeg|png|webp);base64,/i.test(v)
+    );
+  }
+  function isValidImageValue(v) { return isPresetImage(v) || isCustomImageUrl(v); }
+  function imageUrl(v) {
+    if (!v) return 'assets/img/latte.jpg';
+    if (/^(https?:|data:image\/)/i.test(v)) return v;
+    return 'assets/img/' + v + '.jpg';
+  }
+  function sanitizeClientOptions(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).slice(0, 6).forEach(function (g) {
+      if (!g || typeof g !== 'object') return;
+      var gid = String(g.id || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+      if (!gid || out.some(function (x) { return x.id === gid; })) return;
+      var choices = [];
+      var seen = {};
+      (Array.isArray(g.choices) ? g.choices : []).slice(0, 12).forEach(function (c) {
+        if (!c || typeof c !== 'object') return;
+        var cid = String(c.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
+        var label = String(c.label || '').trim().slice(0, 40);
+        if (!cid || !label || seen[cid]) return;
+        seen[cid] = true;
+        var price = Number(c.price);
+        if (!isFinite(price) || price < 0) price = 0;
+        choices.push({ id: cid, label: label, price: Math.round(price), default: !!c.default });
+      });
+      if (!choices.length) return;
+      var hasDef = false;
+      choices.forEach(function (c) {
+        if (c.default && !hasDef) hasDef = true;
+        else c.default = false;
+      });
+      if (!hasDef) choices[0].default = true;
+      out.push({ id: gid, title: String(g.title || gid).trim().slice(0, 40) || gid, choices: choices });
+    });
+    return out;
+  }
+  function cloneOptionsForSave(options) {
+    return sanitizeClientOptions(options).map(function (g) {
+      return { id: g.id, title: g.title, choices: g.choices.map(function (c) { return { id: c.id, label: c.label, price: c.price, default: !!c.default }; }) };
+    });
+  }
   function sanitizeOffers(list) {
     var out = [];
     var seen = {};
@@ -282,7 +364,7 @@
         badge: String(o.badge || '').trim().slice(0, 20),
         price: Math.max(0, Math.round(Number(o.price) || 0)),
         oldPrice: Math.max(0, Math.round(Number(o.oldPrice) || 0)),
-        image: OFFER_IMAGES.indexOf(o.image) >= 0 ? o.image : '',
+        image: (o.image === '' || isValidImageValue(o.image)) ? o.image : '',
         active: o.active !== false,
         startsAt: ds(o.startsAt),
         endsAt: ds(o.endsAt)
@@ -304,20 +386,21 @@
         if (id.length < 2 || seen[id]) return;
         var b = baseById[id];
         var catId = MENU_CATS.indexOf(r.cat) >= 0 ? r.cat : (b ? b.cat : 'drinks');
-        var img = MENU_IMAGES.indexOf(r.img) >= 0 ? r.img : (b ? b.img : 'latte');
+        var img = isValidImageValue(r.img) ? r.img : (b ? b.img : 'latte');
         var price = Number(r.price);
         if (!isFinite(price) || price < 0) price = b ? b.price : 0;
         var name = String(r.name || (b ? b.name : '')).trim().slice(0, 80);
         if (!name) return;
         seen[id] = true;
+        var remoteOpts = sanitizeClientOptions(r.options);
         if (b) {
           result.push({
             id: b.id, cat: catId, name: name,
             price: Math.max(0, Math.round(price)),
-            img: img, thumb: b.thumb,
+            img: img, thumb: img === b.img ? b.thumb : undefined,
             desc: String(r.desc != null ? r.desc : b.desc).slice(0, 300),
             hidden: !!r.hidden,
-            options: b.options
+            options: remoteOpts.length ? remoteOpts : (b.options || undefined)
           });
         } else {
           result.push({
@@ -326,6 +409,7 @@
             img: img,
             desc: String(r.desc || '').slice(0, 300),
             hidden: !!r.hidden,
+            options: remoteOpts.length ? remoteOpts : undefined,
             custom: true
           });
         }
@@ -356,8 +440,9 @@
         return {
           id: it.id, name: it.name, desc: it.desc || '', cat: it.cat,
           price: Math.max(0, Math.round(Number(it.price) || 0)),
-          img: MENU_IMAGES.indexOf(it.img) >= 0 ? it.img : 'latte',
-          hidden: !!it.hidden
+          img: isValidImageValue(it.img) ? it.img : 'latte',
+          hidden: !!it.hidden,
+          options: cloneOptionsForSave(it.options)
         };
       }),
       offers: (state.offers || []).map(function (o) {
@@ -1015,7 +1100,7 @@
     return '' +
       '<article class="upsell-card">' +
         '<a class="upsell-link" href="#/item/' + encodeURIComponent(item.id) + '" aria-label="' + esc(item.name) + ', ' + esc(money(item.price)) + ' — подробнее">' +
-          '<img class="upsell-img" src="assets/img/' + esc(item.thumb || item.img) + '.jpg" width="132" height="96" alt="" loading="lazy">' +
+          '<img class="upsell-img" src="' + esc(imageUrl(item.thumb || item.img)) + '" width="132" height="96" alt="" loading="lazy">' +
           '<span class="upsell-name">' + esc(item.name) + '</span>' +
           '<span class="upsell-price">' + (item.options && item.options.length ? 'от ' : '') + esc(money(item.price)) + '</span>' +
         '</a>' +
@@ -1179,7 +1264,7 @@
     return '' +
       '<article class="dish" style="--i:' + (index || 0) + '">' +
         '<a class="dish-link" href="#/item/' + encodeURIComponent(item.id) + '" aria-label="' + esc(item.name) + ', ' + esc(money(item.price)) + ' — подробнее">' +
-          '<img class="dish-img" src="assets/img/' + esc(item.thumb || item.img) + '.jpg" width="80" height="80" alt="" loading="lazy">' +
+          '<img class="dish-img" src="' + esc(imageUrl(item.thumb || item.img)) + '" width="80" height="80" alt="" loading="lazy">' +
           '<span class="dish-text">' +
             '<span class="dish-name">' + esc(item.name) + '</span>' +
             '<span class="dish-price">' + esc(money(item.price)) + '</span>' +
@@ -1224,7 +1309,7 @@
     }
     return '' +
       '<article class="offer-card offer-card--' + (o.type === 'seasonal' ? 'seasonal' : 'promo') + '">' +
-        (hasImg ? '<img class="offer-img" src="assets/img/' + esc(o.image) + '.jpg" width="260" height="110" alt="" loading="lazy">' : '') +
+        (hasImg ? '<img class="offer-img" src="' + esc(imageUrl(o.image)) + '" width="260" height="110" alt="" loading="lazy">' : '') +
         '<div class="offer-body">' +
           '<div class="offer-top">' +
             '<span class="offer-kind">' + esc(kind) + '</span>' +
@@ -1323,7 +1408,7 @@
           '<button type="button" class="glass-btn" data-back data-fallback="#/menu" aria-label="Назад">' + icon('back') + '</button>' +
         '</div>' +
         '<div class="pdp-photo">' +
-          '<img src="assets/img/' + esc(item.img) + '.jpg" width="820" height="820" alt="' + esc(item.name) + '" fetchpriority="high">' +
+          '<img src="' + esc(imageUrl(item.img)) + '" width="820" height="820" alt="' + esc(item.name) + '" fetchpriority="high">' +
         '</div>' +
         '<div class="pdp-body">' +
           '<h1 class="pdp-title">' + esc(item.name) + '</h1>' +
@@ -1357,7 +1442,7 @@
     var keyAttr = esc(line.key);
     return '' +
       '<article class="cart-item" style="--i:' + (index || 0) + '">' +
-        '<img class="cart-img" src="assets/img/' + esc(it.img) + '.jpg" width="80" height="80" alt="" loading="lazy">' +
+        '<img class="cart-img" src="' + esc(imageUrl(it.img)) + '" width="80" height="80" alt="" loading="lazy">' +
         '<div class="cart-info">' +
           '<a class="cart-name" href="#/item/' + encodeURIComponent(it.id) + '">' + esc(it.name) + '</a>' +
           (line.label ? '<div class="cart-opts">' + esc(line.label) + '</div>' : '') +
@@ -1926,7 +2011,7 @@
     var catLabel = CAT_LABELS[it.cat] || it.cat;
     return '' +
       '<article class="manage-card' + (it.hidden ? ' is-hidden' : '') + '">' +
-        '<img class="manage-thumb" src="assets/img/' + esc(it.thumb || it.img) + '.jpg" width="56" height="56" alt="" loading="lazy">' +
+        '<img class="manage-thumb" src="' + esc(imageUrl(it.thumb || it.img)) + '" width="56" height="56" alt="" loading="lazy">' +
         '<div class="manage-info">' +
           '<div class="manage-name">' + esc(it.name) + '</div>' +
           '<div class="manage-meta">' + esc(catLabel) + ' · ' + esc(money(it.price)) + (it.hidden ? ' · скрыто' : '') + '</div>' +
@@ -1943,7 +2028,7 @@
     return '' +
       '<article class="manage-card manage-card--offer' + (o.active === false ? ' is-hidden' : '') + '">' +
         (o.image
-          ? '<img class="manage-thumb" src="assets/img/' + esc(o.image) + '.jpg" width="56" height="56" alt="" loading="lazy">'
+          ? '<img class="manage-thumb" src="' + esc(imageUrl(o.image)) + '" width="56" height="56" alt="" loading="lazy">'
           : '<span class="manage-thumb manage-thumb--empty" aria-hidden="true">' + icon('star') + '</span>') +
         '<div class="manage-info">' +
           '<div class="manage-name">' + esc(o.title) + '</div>' +
@@ -1955,35 +2040,388 @@
         '</div>' +
       '</article>';
   }
+  function manageSwitchHTML() {
+    var offers = state.offers || [];
+    var items = CAFE.data.items || [];
+    return '<div class="manage-switch" role="tablist" aria-label="Разделы управления">' +
+      '<button type="button" class="manage-switch-btn' + (state.manageTab === 'offers' ? ' is-active' : '') + '" data-action="manage-tab" data-tab="offers" role="tab" aria-selected="' + (state.manageTab === 'offers' ? 'true' : 'false') + '">' + icon('star') + 'Акции <span>' + offers.length + '</span></button>' +
+      '<button type="button" class="manage-switch-btn' + (state.manageTab === 'menu' ? ' is-active' : '') + '" data-action="manage-tab" data-tab="menu" role="tab" aria-selected="' + (state.manageTab === 'menu' ? 'true' : 'false') + '">' + icon('cup') + 'Меню <span>' + items.length + '</span></button>' +
+      '<button type="button" class="manage-switch-btn manage-switch-btn--preview" data-action="manage-preview" aria-label="Предпросмотр как у гостя">' + icon('search') + 'Превью</button>' +
+    '</div>';
+  }
+  function filteredManageItems() {
+    var q = String(state.manageQuery || '').trim().toLowerCase().replace(/ё/g, 'е');
+    return (CAFE.data.items || []).filter(function (it) {
+      if (state.manageCat !== 'all' && it.cat !== state.manageCat) return false;
+      if (!q) return true;
+      return (it.name + ' ' + (it.desc || '')).toLowerCase().replace(/ё/g, 'е').indexOf(q) >= 0;
+    });
+  }
+  function manageMenuListHTML() {
+    var items = filteredManageItems();
+    if (!items.length) return '<p class="stat-empty">Ничего не найдено. Измените запрос или выберите другую категорию.</p>';
+    return '<div class="manage-list">' + items.map(manageMenuCardHTML).join('') + '</div>';
+  }
+  function refreshManageMenuList() {
+    var box = document.getElementById('manage-menu-list');
+    if (!box) return;
+    box.innerHTML = manageMenuListHTML();
+    var clr = document.querySelector('.manage-search .search-clear');
+    if (clr) clr.hidden = !state.manageQuery;
+  }
   function adminManageHTML() {
     if (!state.adminAuthed) return adminLoginHTML();
     var right = '<button type="button" class="icon-btn" data-action="admin-refresh" aria-label="Обновить данные">' + icon('refresh') + '</button>';
-    var items = CAFE.data.items || [];
-    var offers = state.offers || [];
+    var tab = state.manageTab === 'menu' ? 'menu' : 'offers';
+    var body;
+    if (tab === 'offers') {
+      var offers = state.offers || [];
+      body = '' +
+        '<div class="manage-head">' +
+          '<h2 class="manage-title">Акции и сезонные предложения</h2>' +
+          '<button type="button" class="manage-add" data-action="offer-edit" data-id="">' + icon('plus') + 'Добавить</button>' +
+        '</div>' +
+        (offers.length
+          ? '<div class="manage-list">' + offers.map(manageOfferCardHTML).join('') + '</div>'
+          : '<div class="manage-empty">' +
+              '<span class="manage-empty-ico">' + icon('star') + '</span>' +
+              '<p class="stat-empty">Пока нет акций и сезонных предложений. Добавьте первое — оно сразу появится в меню у гостей.</p>' +
+              '<button type="button" class="btn btn-cream" data-action="offer-edit" data-id="">' + icon('plus') + 'Добавить предложение</button>' +
+            '</div>');
+    } else {
+      var cats = [['all', 'Все']].concat(MENU_CATS.map(function (c) { return [c, CAT_LABELS[c]]; }));
+      body = '' +
+        '<div class="manage-head">' +
+          '<h2 class="manage-title">Меню</h2>' +
+          '<button type="button" class="manage-add" data-action="menu-edit" data-id="">' + icon('plus') + 'Добавить блюдо</button>' +
+        '</div>' +
+        '<div class="searchbar admin-search manage-search" role="search">' + icon('search') +
+          '<input id="manage-search" type="search" value="' + esc(state.manageQuery) + '" placeholder="Найти блюдо…" aria-label="Поиск по меню" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+          '<button type="button" class="search-clear" data-action="manage-clear-search" aria-label="Очистить поиск"' + (state.manageQuery ? '' : ' hidden') + '>' + icon('close') + '</button>' +
+        '</div>' +
+        '<div class="manage-cats" role="group" aria-label="Категория меню">' +
+          cats.map(function (c) {
+            return '<button type="button" class="manage-cat' + (state.manageCat === c[0] ? ' is-active' : '') + '" data-action="manage-cat" data-cat="' + c[0] + '" aria-pressed="' + (state.manageCat === c[0] ? 'true' : 'false') + '">' + esc(c[1]) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div id="manage-menu-list">' + manageMenuListHTML() + '</div>';
+    }
     return '' +
       '<div class="screen screen--responses decor">' +
         topbar({ title: 'Управление', left: true, fallback: '#/admin', right: right }) +
         '<div class="responses-body">' +
           adminTabsHTML('manage') +
-          '<p class="orders-hint">Меняйте меню, цены, акции и сезонные предложения — изменения сразу появятся у гостей. В локальном режиме они сохраняются в этом браузере, с API — на сервере для всех.</p>' +
-          '<section class="manage-section" aria-labelledby="manage-offers-title">' +
-            '<div class="manage-head">' +
-              '<h2 class="manage-title" id="manage-offers-title">Акции и сезонные предложения</h2>' +
-              '<button type="button" class="manage-add" data-action="offer-edit" data-id="">' + icon('plus') + 'Добавить</button>' +
-            '</div>' +
-            (offers.length
-              ? '<div class="manage-list">' + offers.map(manageOfferCardHTML).join('') + '</div>'
-              : '<p class="stat-empty">Пока нет акций и сезонных предложений. Нажмите «Добавить».</p>') +
-          '</section>' +
-          '<section class="manage-section" aria-labelledby="manage-menu-title">' +
-            '<div class="manage-head">' +
-              '<h2 class="manage-title" id="manage-menu-title">Меню</h2>' +
-              '<button type="button" class="manage-add" data-action="menu-edit" data-id="">' + icon('plus') + 'Добавить блюдо</button>' +
-            '</div>' +
-            '<div class="manage-list">' + items.map(manageMenuCardHTML).join('') + '</div>' +
-          '</section>' +
+          manageSwitchHTML() +
+          '<div class="manage-panel">' + body + '</div>' +
         '</div>' +
       '</div>';
+  }
+  function openManagePreviewSheet() {
+    var offers = activeOffers();
+    var items = (CAFE.data.items || []).filter(function (it) { return !it.hidden; });
+    var html = '<div class="preview-sheet">' +
+      '<div class="preview-block">' +
+        '<h3 class="preview-title">Акции и сезонные предложения</h3>' +
+        (offers.length
+          ? '<div class="preview-offers">' + offers.map(offerCardHTML).join('') + '</div>'
+          : '<p class="stat-empty">Активных предложений сейчас нет.</p>') +
+      '</div>' +
+      '<div class="preview-block">' +
+        '<h3 class="preview-title">Меню</h3>' +
+        (items.length
+          ? '<div class="preview-dishes">' + items.slice(0, 8).map(function (it) {
+              return '<div class="preview-dish">' +
+                '<img src="' + esc(imageUrl(it.thumb || it.img)) + '" width="44" height="44" alt="" loading="lazy">' +
+                '<span class="preview-dish-name">' + esc(it.name) + '</span>' +
+                '<span class="preview-dish-price">' + esc(money(it.price)) + '</span>' +
+              '</div>';
+            }).join('') + '</div>' + (items.length > 8 ? '<p class="stat-empty">…и ещё ' + (items.length - 8) + ' поз.</p>' : '')
+          : '<p class="stat-empty">В меню пока нет видимых блюд.</p>') +
+      '</div>' +
+    '</div>';
+    openSheet(
+      sheetHeader('Глазами гостя', 'Так акции и меню выглядят в приложении') +
+      html +
+      '<div class="sheet-actions"><button type="button" class="btn btn-ghost btn-block" data-close-sheet>Закрыть</button></div>'
+    );
+  }
+  function imagePickerHTML(prefix, fieldName, allowEmpty, current) {
+    var val = current || '';
+    var isCustom = val && !isPresetImage(val);
+    var opts = allowEmpty ? '<option value=""' + (!val ? ' selected' : '') + '>Без фото</option>' : '';
+    OFFER_IMAGES.forEach(function (name) {
+      if (!name) return;
+      if (!allowEmpty && MENU_IMAGES.indexOf(name) < 0) return;
+      if (isCustom) return;
+      opts += '<option value="' + name + '"' + (name === val ? ' selected' : '') + '>' + esc(IMAGE_LABELS[name] || name) + '</option>';
+    });
+    if (isCustom) opts += '<option value="' + esc(val) + '" selected>Своё изображение</option>';
+    return '' +
+      '<div class="img-picker">' +
+        '<div class="img-preview-wrap' + (val ? '' : ' is-empty') + '">' +
+          '<img class="img-preview" id="' + prefix + '-img-preview" src="' + (val ? esc(imageUrl(val)) : '') + '" alt=""' + (val ? '' : ' hidden') + '>' +
+        '</div>' +
+        '<div class="img-picker-controls">' +
+          '<input type="hidden" name="' + fieldName + '" id="' + prefix + '-img-value" value="' + esc(val) + '">' +
+          '<select data-img-select="' + prefix + '" aria-label="Готовое фото">' + opts + '</select>' +
+          '<label class="img-upload-btn">' + icon('plus') + 'Загрузить своё фото<input type="file" accept="image/jpeg,image/png,image/webp" data-img-upload="' + prefix + '" hidden></label>' +
+          '<p class="img-upload-status" id="' + prefix + '-img-status" role="status" hidden></p>' +
+        '</div>' +
+      '</div>';
+  }
+  function updateImagePreview(prefix, value) {
+    var img = document.getElementById(prefix + '-img-preview');
+    if (!img) return;
+    var wrap = img.parentElement;
+    if (!value) {
+      img.hidden = true;
+      img.removeAttribute('src');
+      if (wrap) wrap.classList.add('is-empty');
+    } else {
+      img.hidden = false;
+      img.src = imageUrl(value);
+      if (wrap) wrap.classList.remove('is-empty');
+    }
+  }
+  function compressImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('read')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('image')); };
+        img.onload = function () {
+          try {
+            var maxSide = 1200;
+            var w = img.naturalWidth || img.width;
+            var h = img.naturalHeight || img.height;
+            var scale = Math.min(1, maxSide / Math.max(w, h));
+            var cw = Math.max(1, Math.round(w * scale));
+            var ch = Math.max(1, Math.round(h * scale));
+            var canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            var ctx = canvas.getContext('2d');
+            function draw() {
+              ctx.fillStyle = '#17140f';
+              ctx.fillRect(0, 0, cw, ch);
+              ctx.drawImage(img, 0, 0, cw, ch);
+            }
+            draw();
+            var dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+            var tries = 0;
+            while (dataUrl.length > 1700000 && tries < 5 && Math.max(cw, ch) > 320) {
+              cw = Math.round(cw * 0.8);
+              ch = Math.round(ch * 0.8);
+              canvas.width = cw;
+              canvas.height = ch;
+              draw();
+              dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+              tries += 1;
+            }
+            if (dataUrl.length > 1950000) { reject(new Error('too_big')); return; }
+            resolve(dataUrl);
+          } catch (e) { reject(e); }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function handleImageFile(input) {
+    var prefix = input.getAttribute('data-img-upload');
+    var file = input.files && input.files[0];
+    if (!file) return;
+    var status = document.getElementById(prefix + '-img-status');
+    function setStatus(text) {
+      if (!status) return;
+      status.hidden = !text;
+      status.textContent = text || '';
+    }
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      setStatus('Выберите изображение JPG, PNG или WebP.');
+      input.value = '';
+      return;
+    }
+    setStatus('Обрабатываем изображение…');
+    compressImageFile(file).then(function (dataUrl) {
+      if (apiConfigured()) {
+        if (!state.adminToken) { adminSessionExpired(); return null; }
+        setStatus('Загружаем на сервер…');
+        return apiRequest({ action: 'admin-upload-image', dataUrl: dataUrl }).then(function (data) {
+          return data && data.url ? data.url : null;
+        });
+      }
+      return dataUrl;
+    }).then(function (url) {
+      if (!url) throw new Error('no_url');
+      var form = input.closest('form');
+      var hidden = form ? form.querySelector('input[type="hidden"][name="' + (prefix === 'mi' ? 'img' : 'image') + '"]') : null;
+      if (hidden) hidden.value = url;
+      var select = form ? form.querySelector('[data-img-select="' + prefix + '"]') : null;
+      if (select) {
+        var found = false;
+        for (var i = 0; i < select.options.length; i++) if (select.options[i].value === url) found = true;
+        if (!found) {
+          var op = document.createElement('option');
+          op.value = url;
+          op.textContent = 'Своё изображение';
+          select.appendChild(op);
+        }
+        select.value = url;
+      }
+      updateImagePreview(prefix, url);
+      setStatus('Фото загружено');
+      haptic('light');
+      if (form) refreshManagePreview(form);
+      setTimeout(function () { if (status && status.textContent === 'Фото загружено') status.hidden = true; }, 1800);
+    }).catch(function (err) {
+      if (err && err.code === 'unauthorized') { adminSessionExpired(); return; }
+      setStatus('Не удалось загрузить фото. Попробуйте другое изображение.');
+    }).then(function () { input.value = ''; });
+  }
+  function optionsEditorHTML(item) {
+    var existing = {};
+    (item && Array.isArray(item.options) ? item.options : []).forEach(function (g) { if (g && g.id) existing[g.id] = g; });
+    var groups = OPTION_PRESETS.map(function (preset) {
+      var exGroup = existing[preset.id] || null;
+      var enabled = !!exGroup;
+      var exById = {};
+      if (exGroup) (exGroup.choices || []).forEach(function (c) { exById[c.id] = c; });
+      var rows = preset.choices.map(function (pc) {
+        var ex = exById[pc.id];
+        var on = exGroup ? !!ex : true;
+        var label = ex ? ex.label : pc.label;
+        var price = ex ? ex.price : pc.price;
+        var def = exGroup ? !!(ex && ex.default) : !!pc.default;
+        return '<div class="opt-choice-row" data-choice="' + esc(pc.id) + '">' +
+          '<label class="opt-check"><input type="checkbox" class="opt-choice-on"' + (on ? ' checked' : '') + '><span></span></label>' +
+          '<input type="text" class="opt-choice-label" value="' + esc(label) + '" maxlength="40" aria-label="Название варианта">' +
+          '<span class="opt-price-wrap"><input type="number" class="opt-choice-price" value="' + esc(price) + '" min="0" max="100000" step="1" aria-label="Доплата, ₽"><span>₽</span></span>' +
+          '<label class="opt-default"><input type="radio" name="optdef-' + esc(preset.id) + '" class="opt-choice-default" value="' + esc(pc.id) + '"' + (def ? ' checked' : '') + '><span>по умолч.</span></label>' +
+        '</div>';
+      }).join('');
+      if (exGroup) {
+        (exGroup.choices || []).forEach(function (c) {
+          if (preset.choices.some(function (pc) { return pc.id === c.id; })) return;
+          rows += '<div class="opt-choice-row" data-choice="' + esc(c.id) + '">' +
+            '<label class="opt-check"><input type="checkbox" class="opt-choice-on" checked><span></span></label>' +
+            '<input type="text" class="opt-choice-label" value="' + esc(c.label) + '" maxlength="40" aria-label="Название варианта">' +
+            '<span class="opt-price-wrap"><input type="number" class="opt-choice-price" value="' + esc(c.price) + '" min="0" max="100000" step="1" aria-label="Доплата, ₽"><span>₽</span></span>' +
+            '<label class="opt-default"><input type="radio" name="optdef-' + esc(preset.id) + '" class="opt-choice-default" value="' + esc(c.id) + '"' + (c.default ? ' checked' : '') + '><span>по умолч.</span></label>' +
+          '</div>';
+        });
+      }
+      return '<div class="opt-editor' + (enabled ? ' is-on' : '') + '" data-group="' + esc(preset.id) + '">' +
+        '<label class="opt-group-head"><input type="checkbox" class="opt-group-on"' + (enabled ? ' checked' : '') + '><span>' + esc(preset.title) + '</span></label>' +
+        '<div class="opt-group-body">' +
+          '<div class="opt-choices">' + rows + '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    return '<div class="opt-editor-wrap">' +
+      '<div class="opt-editor-head">' +
+        '<span class="opt-editor-title">Параметры напитка</span>' +
+        '<span class="opt-quick">' +
+          '<button type="button" class="opt-quick-btn" data-action="opt-preset-drink">Как у напитка</button>' +
+          '<button type="button" class="opt-quick-btn" data-action="opt-preset-none">Без параметров</button>' +
+        '</span>' +
+      '</div>' +
+      groups +
+    '</div>';
+  }
+  function collectOptionsFromForm(form) {
+    var groups = [];
+    form.querySelectorAll('.opt-editor[data-group]').forEach(function (box) {
+      var groupOn = box.querySelector('.opt-group-on');
+      if (!groupOn || !groupOn.checked) return;
+      var gid = box.getAttribute('data-group');
+      var preset = OPTION_PRESETS.filter(function (g) { return g.id === gid; })[0] || { id: gid, title: gid };
+      var choices = [];
+      box.querySelectorAll('.opt-choice-row').forEach(function (row) {
+        var on = row.querySelector('.opt-choice-on');
+        if (!on || !on.checked) return;
+        var cid = row.getAttribute('data-choice');
+        var labelIn = row.querySelector('.opt-choice-label');
+        var priceIn = row.querySelector('.opt-choice-price');
+        var label = String(labelIn && labelIn.value || '').trim().slice(0, 40) || cid;
+        var price = Math.max(0, Math.round(Number(priceIn && priceIn.value) || 0));
+        choices.push({ id: cid, label: label, price: price, default: false });
+      });
+      if (!choices.length) return;
+      var checkedDef = box.querySelector('.opt-choice-default:checked');
+      var defId = checkedDef ? checkedDef.value : '';
+      var hasDef = false;
+      choices.forEach(function (c) {
+        if (c.id === defId && !hasDef) { c.default = true; hasDef = true; }
+      });
+      if (!hasDef) choices[0].default = true;
+      groups.push({ id: gid, title: preset.title || gid, choices: choices });
+    });
+    return groups;
+  }
+  function menuItemPreviewHTML(data) {
+    var cat = CAT_LABELS[data.cat] || '';
+    var price = Math.max(0, Math.round(Number(data.price) || 0));
+    var opts = data.options || [];
+    return '' +
+      '<div class="lp-dish">' +
+        '<img class="lp-img" src="' + esc(imageUrl(data.img || 'latte')) + '" alt="">' +
+        '<div class="lp-text">' +
+          '<div class="lp-name">' + esc(data.name || 'Название блюда') + '</div>' +
+          '<div class="lp-desc">' + esc(data.desc || 'Описание появится здесь') + '</div>' +
+          '<div class="lp-row">' +
+            '<span class="lp-price">' + esc(money(price)) + '</span>' +
+            (cat ? '<span class="lp-cat">' + esc(cat) + '</span>' : '') +
+            (data.hidden ? '<span class="lp-hidden">скрыто из меню</span>' : '') +
+          '</div>' +
+          (opts.length ? '<div class="lp-opts">' + opts.map(function (g) {
+            return '<span>' + esc(g.title) + ': ' + esc(g.choices.map(function (c) { return c.label + (c.price ? ' +' + c.price + '₽' : ''); }).join(', ')) + '</span>';
+          }).join('') + '</div>' : '<div class="lp-opts lp-opts--none">Без параметров</div>') +
+        '</div>' +
+      '</div>';
+  }
+  function updateMenuItemPreview() {
+    var form = document.getElementById('manage-item-form');
+    var box = document.getElementById('mi-live-preview');
+    if (!form || !box) return;
+    var data = {
+      name: String(form.elements.name.value || '').trim(),
+      price: Number(form.elements.price.value) || 0,
+      cat: form.elements.cat.value,
+      desc: String(form.elements.desc.value || '').trim(),
+      img: form.elements.img.value,
+      hidden: !!form.elements.hidden.checked,
+      options: collectOptionsFromForm(form)
+    };
+    box.innerHTML = menuItemPreviewHTML(data);
+  }
+  function updateOfferPreview() {
+    var form = document.getElementById('manage-offer-form');
+    var box = document.getElementById('mo-live-preview');
+    if (!form || !box) return;
+    var o = {
+      id: 'preview',
+      type: form.elements.type.value === 'seasonal' ? 'seasonal' : 'promo',
+      title: String(form.elements.title.value || '').trim() || 'Название предложения',
+      subtitle: String(form.elements.subtitle.value || '').trim(),
+      description: String(form.elements.description.value || '').trim(),
+      badge: String(form.elements.badge.value || '').trim(),
+      price: Number(form.elements.price.value) || 0,
+      oldPrice: Number(form.elements.oldPrice.value) || 0,
+      image: form.elements.image.value,
+      active: !!form.elements.active.checked,
+      startsAt: form.elements.startsAt.value || '',
+      endsAt: form.elements.endsAt.value || ''
+    };
+    box.innerHTML = offerCardHTML(o) +
+      (o.active ? '' : '<p class="lp-hidden-note">Выключено — гости не увидят это предложение.</p>') +
+      ((o.startsAt || o.endsAt) ? '<p class="lp-hidden-note">Период: ' + esc((o.startsAt || '…') + ' — ' + (o.endsAt || '…')) + '</p>' : '');
+  }
+  function refreshManagePreview(form) {
+    if (!form) return;
+    if (form.id === 'manage-item-form') updateMenuItemPreview();
+    else if (form.id === 'manage-offer-form') updateOfferPreview();
   }
   function openMenuEditSheet(itemId) {
     var item = null;
@@ -1992,31 +2430,35 @@
       if (!item) return;
     }
     var selCat = item ? item.cat : 'coffee';
-    var selImg = item && MENU_IMAGES.indexOf(item.img) >= 0 ? item.img : 'latte';
+    var selImg = item && isValidImageValue(item.img) ? item.img : 'latte';
     openSheet(
-      sheetHeader(item ? 'Изменить блюдо' : 'Новое блюдо', 'Позиция сразу появится в меню у гостей') +
+      sheetHeader(item ? 'Изменить блюдо' : 'Новое блюдо', 'Сверху — как карточка выглядит у гостей') +
+      '<div class="live-preview" id="mi-live-preview">' + menuItemPreviewHTML({ name: item ? item.name : '', price: item ? item.price : 0, cat: selCat, desc: item ? item.desc : '', img: selImg, hidden: item ? item.hidden : false, options: item && item.options ? sanitizeClientOptions(item.options) : [] }) + '</div>' +
       '<form id="manage-item-form" novalidate>' +
         '<input type="hidden" name="itemId" value="' + esc(item ? item.id : '') + '">' +
         '<div class="field">' +
           '<label for="mi-name">Название</label>' +
           '<input id="mi-name" name="name" type="text" maxlength="80" value="' + esc(item ? item.name : '') + '" placeholder="Например, Тыквенный латте" required data-autofocus>' +
         '</div>' +
-        '<div class="field">' +
-          '<label for="mi-price">Цена, ₽</label>' +
-          '<input id="mi-price" name="price" type="number" inputmode="numeric" min="0" max="100000" step="1" value="' + esc(item ? item.price : '') + '" placeholder="0" required>' +
-        '</div>' +
-        '<div class="field">' +
-          '<label for="mi-cat">Категория</label>' +
-          '<select id="mi-cat" name="cat">' + categoryOptionsHTML(selCat) + '</select>' +
+        '<div class="field-row">' +
+          '<div class="field">' +
+            '<label for="mi-price">Цена, ₽</label>' +
+            '<input id="mi-price" name="price" type="number" inputmode="numeric" min="0" max="100000" step="1" value="' + esc(item ? item.price : '') + '" placeholder="0" required>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label for="mi-cat">Категория</label>' +
+            '<select id="mi-cat" name="cat">' + categoryOptionsHTML(selCat) + '</select>' +
+          '</div>' +
         '</div>' +
         '<div class="field">' +
           '<label for="mi-desc">Описание</label>' +
-          '<textarea id="mi-desc" name="desc" rows="3" maxlength="300" placeholder="Короткое описание…">' + esc(item ? item.desc : '') + '</textarea>' +
+          '<textarea id="mi-desc" name="desc" rows="2" maxlength="300" placeholder="Короткое описание…">' + esc(item ? item.desc : '') + '</textarea>' +
         '</div>' +
         '<div class="field">' +
-          '<label for="mi-img">Фото</label>' +
-          '<select id="mi-img" name="img">' + imageOptionsHTML(false, selImg) + '</select>' +
+          '<label>Фото <span>готовое или своё</span></label>' +
+          imagePickerHTML('mi', 'img', false, selImg) +
         '</div>' +
+        optionsEditorHTML(item) +
         '<label class="check-row"><input type="checkbox" name="hidden"' + (item && item.hidden ? ' checked' : '') + '><span>Скрыть из меню (не показывать гостям)</span></label>' +
         '<p class="field-error" id="manage-item-err" role="alert" hidden></p>' +
         '<button type="submit" class="btn btn-cream btn-block">Сохранить</button>' +
@@ -2031,17 +2473,27 @@
       if (!o) return;
     }
     var type = o ? o.type : 'promo';
-    var img = o ? o.image : '';
+    var img = o && (o.image === '' || isValidImageValue(o.image)) ? o.image : '';
+    var previewOffer = o ? Object.assign({}, o) : {
+      type: 'promo', title: '', subtitle: '', description: '', badge: '', price: 0, oldPrice: 0, image: '', active: true, startsAt: '', endsAt: ''
+    };
     openSheet(
-      sheetHeader(o ? 'Изменить предложение' : 'Новое предложение', 'Показывается гостям в меню в разделе «Акции и сезонные предложения»') +
+      sheetHeader(o ? 'Изменить предложение' : 'Новое предложение', 'Карточка сразу появится в меню у гостей') +
+      '<div class="live-preview"><div class="live-preview-label">Превью карточки</div><div class="preview-offer-wrap" id="mo-live-preview">' + offerCardHTML(previewOffer) + '</div></div>' +
       '<form id="manage-offer-form" novalidate>' +
         '<input type="hidden" name="offerId" value="' + esc(o ? o.id : '') + '">' +
-        '<div class="field">' +
-          '<label for="mo-type">Тип</label>' +
-          '<select id="mo-type" name="type">' +
-            '<option value="promo"' + (type === 'promo' ? ' selected' : '') + '>Акция</option>' +
-            '<option value="seasonal"' + (type === 'seasonal' ? ' selected' : '') + '>Сезонное предложение</option>' +
-          '</select>' +
+        '<div class="field-row">' +
+          '<div class="field">' +
+            '<label for="mo-type">Тип</label>' +
+            '<select id="mo-type" name="type">' +
+              '<option value="promo"' + (type === 'promo' ? ' selected' : '') + '>Акция</option>' +
+              '<option value="seasonal"' + (type === 'seasonal' ? ' selected' : '') + '>Сезонное предложение</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label for="mo-badge">Бейдж <span>необязательно</span></label>' +
+            '<input id="mo-badge" name="badge" type="text" maxlength="20" value="' + esc(o ? o.badge : '') + '" placeholder="-20% или Новинка">' +
+          '</div>' +
         '</div>' +
         '<div class="field">' +
           '<label for="mo-title">Заголовок</label>' +
@@ -2053,11 +2505,7 @@
         '</div>' +
         '<div class="field">' +
           '<label for="mo-desc">Описание <span>необязательно</span></label>' +
-          '<textarea id="mo-desc" name="description" rows="3" maxlength="300" placeholder="Подробности…">' + esc(o ? o.description : '') + '</textarea>' +
-        '</div>' +
-        '<div class="field">' +
-          '<label for="mo-badge">Бейдж <span>необязательно</span></label>' +
-          '<input id="mo-badge" name="badge" type="text" maxlength="20" value="' + esc(o ? o.badge : '') + '" placeholder="-20% или Новинка">' +
+          '<textarea id="mo-desc" name="description" rows="2" maxlength="300" placeholder="Подробности…">' + esc(o ? o.description : '') + '</textarea>' +
         '</div>' +
         '<div class="field-row">' +
           '<div class="field">' +
@@ -2070,8 +2518,8 @@
           '</div>' +
         '</div>' +
         '<div class="field">' +
-          '<label for="mo-img">Фото</label>' +
-          '<select id="mo-img" name="image">' + imageOptionsHTML(true, img) + '</select>' +
+          '<label>Фото <span>готовое или своё</span></label>' +
+          imagePickerHTML('mo', 'image', true, img) +
         '</div>' +
         '<label class="check-row"><input type="checkbox" name="active"' + (!o || o.active !== false ? ' checked' : '') + '><span>Показывать гостям</span></label>' +
         '<div class="field-row">' +
@@ -2106,7 +2554,8 @@
     if (!isFinite(priceNum) || priceNum < 0) { err.textContent = 'Укажите корректную цену.'; err.hidden = false; form.elements.price.focus(); return; }
     priceNum = Math.min(100000, Math.round(priceNum));
     if (MENU_CATS.indexOf(cat) < 0) cat = 'coffee';
-    if (MENU_IMAGES.indexOf(img) < 0) img = 'latte';
+    if (!isValidImageValue(img)) img = 'latte';
+    var options = collectOptionsFromForm(form);
     state.manageBusy = true;
     if (btn) btn.disabled = true;
     if (itemId) {
@@ -2120,10 +2569,12 @@
       item.img = img;
       delete item.thumb;
       item.hidden = hidden;
+      item.options = options.length ? options : undefined;
     } else {
       CAFE.data.items.push({
         id: 'custom-' + Date.now().toString(36), custom: true, cat: cat,
-        name: name.slice(0, 80), price: priceNum, img: img, desc: desc.slice(0, 300), hidden: hidden
+        name: name.slice(0, 80), price: priceNum, img: img, desc: desc.slice(0, 300), hidden: hidden,
+        options: options.length ? options : undefined
       });
     }
     persistCatalog().then(function (ok) {
@@ -2163,7 +2614,7 @@
       badge: (form.elements.badge.value || '').trim().slice(0, 20),
       price: Math.min(100000, Math.round(priceNum)),
       oldPrice: Math.min(100000, Math.round(oldPriceNum)),
-      image: OFFER_IMAGES.indexOf(form.elements.image.value) >= 0 ? form.elements.image.value : '',
+      image: (form.elements.image.value === '' || isValidImageValue(form.elements.image.value)) ? form.elements.image.value : '',
       active: !!form.elements.active.checked,
       startsAt: /^\d{4}-\d{2}-\d{2}$/.test(startsAt) ? startsAt : '',
       endsAt: /^\d{4}-\d{2}-\d{2}$/.test(endsAt) ? endsAt : ''
@@ -3287,6 +3738,64 @@
         haptic('light');
         break;
       }
+      case 'manage-tab': {
+        state.manageTab = el.getAttribute('data-tab') === 'menu' ? 'menu' : 'offers';
+        haptic('light');
+        render();
+        view.scrollTop = 0;
+        break;
+      }
+      case 'manage-cat': {
+        state.manageCat = el.getAttribute('data-cat') || 'all';
+        haptic('light');
+        var mcSt = view.scrollTop;
+        render();
+        view.scrollTop = mcSt;
+        break;
+      }
+      case 'manage-clear-search': {
+        state.manageQuery = '';
+        var msInput = document.getElementById('manage-search');
+        if (msInput) {
+          msInput.value = '';
+          msInput.focus();
+        }
+        refreshManageMenuList();
+        break;
+      }
+      case 'manage-preview': {
+        openManagePreviewSheet();
+        break;
+      }
+      case 'opt-preset-drink': {
+        var optForm = el.closest('form');
+        if (!optForm) return;
+        optForm.querySelectorAll('.opt-editor').forEach(function (box) {
+          box.classList.add('is-on');
+          var gcb = box.querySelector('.opt-group-on');
+          if (gcb) gcb.checked = true;
+          box.querySelectorAll('.opt-choice-on').forEach(function (c) { c.checked = true; });
+          if (!box.querySelector('.opt-choice-default:checked')) {
+            var fd = box.querySelector('.opt-choice-default');
+            if (fd) fd.checked = true;
+          }
+        });
+        refreshManagePreview(optForm);
+        haptic('light');
+        break;
+      }
+      case 'opt-preset-none': {
+        var optForm2 = el.closest('form');
+        if (!optForm2) return;
+        optForm2.querySelectorAll('.opt-editor').forEach(function (box) {
+          box.classList.remove('is-on');
+          var gcb2 = box.querySelector('.opt-group-on');
+          if (gcb2) gcb2.checked = false;
+        });
+        refreshManagePreview(optForm2);
+        haptic('light');
+        break;
+      }
       case 'menu-edit': {
         openMenuEditSheet(el.getAttribute('data-id') || null);
         break;
@@ -3379,6 +3888,32 @@
 
   function onDocumentChange(e) {
     var t = e.target;
+    if (t && t.matches && t.matches('[data-img-upload]')) {
+      handleImageFile(t);
+      return;
+    }
+    if (t && t.closest && t.closest('#manage-item-form, #manage-offer-form')) {
+      var form = t.closest('form');
+      if (t.matches('[data-img-select]')) {
+        var prefix = t.getAttribute('data-img-select');
+        var hidden = form.querySelector('input[type="hidden"][name="' + (prefix === 'mi' ? 'img' : 'image') + '"]');
+        if (hidden) hidden.value = t.value;
+        updateImagePreview(prefix, t.value);
+        var st = document.getElementById(prefix + '-img-status');
+        if (st) st.hidden = true;
+      } else if (t.matches('.opt-group-on')) {
+        var box = t.closest('.opt-editor');
+        if (box) {
+          box.classList.toggle('is-on', t.checked);
+          if (t.checked && !box.querySelector('.opt-choice-default:checked')) {
+            var firstDef = box.querySelector('.opt-choice-default');
+            if (firstDef) firstDef.checked = true;
+          }
+        }
+      }
+      refreshManagePreview(form);
+      return;
+    }
     if (t && t.closest && t.closest('#survey-form')) {
       if (t.name) setSurveyErr(t.form, t.name, '');
       syncSurveyFollow();
@@ -3401,6 +3936,15 @@
   }
 
   function onDocumentInput(e) {
+    if (e.target && e.target.id === 'manage-search') {
+      state.manageQuery = e.target.value;
+      refreshManageMenuList();
+      return;
+    }
+    if (e.target && e.target.closest && e.target.closest('#manage-item-form, #manage-offer-form')) {
+      refreshManagePreview(e.target.closest('form'));
+      return;
+    }
     if (e.target && e.target.id === 'admin-search') {
       state.adminSearch = e.target.value;
       var adminClr = view.querySelector('.admin-search .search-clear');

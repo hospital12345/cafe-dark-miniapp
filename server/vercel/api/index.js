@@ -5,7 +5,8 @@ const rwToken = process.env.BLOB_READ_WRITE_TOKEN;
 const blobAuth = rwToken ? { token: rwToken } : {};
 
 function pathFor(key) {
-  return 'cafe-kv/' + encodeURIComponent(String(key)) + '.json';
+  // только безопасные символы, без percent-кодирования — иначе get(pathname) в @vercel/blob не находит файл
+  return 'cafe-kv/' + String(key).replace(/[^a-zA-Z0-9._-]/g, '_') + '.json';
 }
 
 const kv = {

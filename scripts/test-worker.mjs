@@ -198,6 +198,65 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
   assert.equal(bad.res.status, 400);
 });
 
+await test('advanced options: custom item with size/milk/syrup priced by server; hidden rejected', async () => {
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const menu = [
+    { id: 'latte', name: 'Латте', desc: 'Кофе', cat: 'coffee', price: 320, img: 'latte', hidden: false, options: [] },
+    {
+      id: 'seasonal-raf', name: 'Тыквенный раф', desc: 'Сезонный', cat: 'coffee', price: 300, img: 'cappuccino', hidden: false,
+      options: [
+        { id: 'size', title: 'Объём', choices: [{ id: 'small', label: '250 мл', price: 0, default: true }, { id: 'large', label: '350 мл', price: 60 }] },
+        { id: 'milk', title: 'Молоко', choices: [{ id: 'regular', label: 'Обычное', price: 0, default: true }, { id: 'oat', label: 'Овсяное', price: 40 }, { id: 'none', label: 'Без молока', price: 0 }] },
+        { id: 'syrup', title: 'Сироп', choices: [{ id: 'none', label: 'Без сиропа', price: 0, default: true }, { id: 'vanilla', label: 'Ванильный', price: 40 }] }
+      ]
+    },
+    { id: 'hidden-item', name: 'Скрытое', desc: '', cat: 'drinks', price: 100, img: 'latte', hidden: true, options: [] }
+  ];
+  const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
+  assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.catalog.menu.find((m) => m.id === 'seasonal-raf').options.length, 3);
+
+  const r = await call('POST', '/api', {
+    action: 'create',
+    order: {
+      name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' },
+      items: [{ id: 'seasonal-raf', qty: 2, opts: { size: 'large', milk: 'oat', syrup: 'vanilla' } }]
+    }
+  }, { ip: '10.0.0.13' });
+  assert.equal(r.res.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.total, 880); // (300 + 60 + 40 + 40) * 2
+  assert.equal(r.data.order.items[0].opts, '350 мл · Овсяное молоко · Ванильный');
+  assert.equal(r.data.order.items[0].name, 'Тыквенный раф');
+
+  const hidden = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'hidden-item', qty: 1 }] }
+  }, { ip: '10.0.0.14' });
+  assert.equal(hidden.res.status, 400);
+  assert.equal(hidden.data.error, 'bad_items');
+});
+
+await test('image upload: admin-only, validates data URL, serves image bytes', async () => {
+  const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
+  const dataUrl = 'data:image/png;base64,' + png1x1;
+  const noAuth = await call('POST', '/api', { action: 'admin-upload-image', dataUrl }, { ip: '10.0.0.15' });
+  assert.equal(noAuth.res.status, 401);
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const bad = await call('POST', '/api', { action: 'admin-upload-image', dataUrl: 'data:text/html;base64,PHNjcmlwdD4=' }, auth);
+  assert.equal(bad.res.status, 400);
+  const up = await call('POST', '/api', { action: 'admin-upload-image', dataUrl }, auth);
+  assert.equal(up.res.status, 200, JSON.stringify(up.data));
+  assert.match(up.data.url, /\/api\/image\?id=img-[a-z0-9]+$/);
+  const imgId = up.data.url.split('id=')[1];
+  const imgRes = await worker.fetch(new Request('https://cafe.example.workers.dev/api/image?id=' + imgId), env);
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get('Content-Type'), 'image/png');
+  assert.equal(imgRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  const bytes = new Uint8Array(await imgRes.arrayBuffer());
+  assert.equal(bytes.length, 68);
+  const missing = await worker.fetch(new Request('https://cafe.example.workers.dev/api/image?id=img-nope'), env);
+  assert.equal(missing.status, 404);
+});
+
 await test('status: admin-only, validates whitelist, customer sees new status', async () => {
   const noAuth = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'done' }, { ip: '10.0.0.8' });
   assert.equal(noAuth.res.status, 401);

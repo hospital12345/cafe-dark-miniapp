@@ -26,6 +26,7 @@
 
 const API_PATH = '/api';
 const MAX_BODY = 16384;
+const MAX_UPLOAD_BODY = 2500000;
 const MAX_ORDERS = 300;
 const MAX_SURVEYS = 500;
 const TOKEN_TTL_SEC = 12 * 60 * 60;
@@ -40,6 +41,7 @@ const RATE_LIMITS = {
   'admin-login':   { limit: 5,   window: 300 }, // защита PIN от перебора
   'admin-state':   { limit: 60,  window: 60 },
   'admin-save-content': { limit: 30, window: 60 },
+  'admin-upload-image': { limit: 20, window: 60 },
   'status':        { limit: 120, window: 60 }
 };
 
@@ -167,30 +169,92 @@ function getDefaultChoice(group) {
   for (let i = 0; i < keys.length; i++) if (group[keys[i]][2]) return keys[i];
   return keys[0];
 }
-function optionLabel(groupId, label) {
-  return groupId === 'milk' && label !== 'Без молока' ? label + ' молоко' : label;
+function optionLabel(groupId, choiceId, label) {
+  return groupId === 'milk' && choiceId !== 'none' ? label + ' молоко' : label;
 }
-/* Считает позицию по серверному меню; возвращает null при невалидных данных. */
-function priceItem(raw) {
+function sanitizeOptions(raw) {
+  const groups = [];
+  (Array.isArray(raw) ? raw : []).slice(0, 6).forEach(function (g) {
+    if (!g || typeof g !== 'object') return;
+    const gid = String(g.id || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+    if (!gid || groups.some(function (x) { return x.id === gid; })) return;
+    const title = cleanStr(g.title, 40) || gid;
+    const choices = [];
+    const seen = {};
+    (Array.isArray(g.choices) ? g.choices : []).slice(0, 12).forEach(function (c) {
+      if (!c || typeof c !== 'object') return;
+      const cid = String(c.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
+      const label = cleanStr(c.label, 40);
+      if (!cid || !label || seen[cid]) return;
+      seen[cid] = true;
+      choices.push({ id: cid, label: label, price: cleanInt(c.price, 0, 100000, 0), default: !!c.default });
+    });
+    if (!choices.length) return;
+    let hasDefault = false;
+    choices.forEach(function (c) {
+      if (c.default && !hasDefault) hasDefault = true;
+      else c.default = false;
+    });
+    if (!hasDefault) choices[0].default = true;
+    groups.push({ id: gid, title: title, choices: choices });
+  });
+  return groups;
+}
+function isAllowedImageValue(v) {
+  if (typeof v !== 'string') return false;
+  if (MENU_IMAGES.indexOf(v) >= 0) return true;
+  return /^https:\/\/[a-z0-9.-]+\/api\/image\?id=img-[a-z0-9]+$/.test(v) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api\/image\?id=img-[a-z0-9]+$/.test(v);
+}
+function staticOptionsToGroups(optsObj) {
+  return Object.keys(optsObj || {}).map(function (gid) {
+    const group = optsObj[gid];
+    return {
+      id: gid, title: gid,
+      choices: Object.keys(group).map(function (cid) {
+        return { id: cid, label: group[cid][0], price: group[cid][1], default: !!group[cid][2] };
+      })
+    };
+  });
+}
+function resolveMenuItem(id, catalogMenu) {
+  const row = (Array.isArray(catalogMenu) ? catalogMenu : []).find(function (m) { return m && m.id === id; });
+  if (row) {
+    if (row.hidden) return null;
+    const groups = row.options && row.options.length ? row.options : (MENU[id] ? staticOptionsToGroups(MENU[id].options) : []);
+    return { name: row.name, price: row.price, groups: groups };
+  }
+  const item = MENU[id];
+  if (!item) return null;
+  return { name: item.name, price: item.price, groups: staticOptionsToGroups(item.options) };
+}
+/* Считает позицию по серверному меню/каталогу; возвращает null при невалидных данных. */
+function priceItem(raw, catalogMenu) {
   if (!raw || typeof raw !== 'object') return null;
   const id = cleanStr(raw.id, 40);
-  const item = MENU[id];
+  const item = resolveMenuItem(id, catalogMenu);
   if (!item) return null;
   const qty = cleanInt(raw.qty, 1, 20, 1);
   const src = raw.opts && typeof raw.opts === 'object' && !Array.isArray(raw.opts) ? raw.opts : {};
   const chosen = {};
-  Object.keys(item.options).forEach(function (groupId) {
-    const group = item.options[groupId];
-    const candidate = typeof src[groupId] === 'string' ? src[groupId] : '';
-    chosen[groupId] = Object.prototype.hasOwnProperty.call(group, candidate) ? candidate : getDefaultChoice(group);
+  const chosenChoice = {};
+  (item.groups || []).forEach(function (grp) {
+    const candidate = typeof src[grp.id] === 'string' ? src[grp.id] : '';
+    let choice = null;
+    grp.choices.forEach(function (c) { if (c.id === candidate) choice = c; });
+    if (!choice) grp.choices.forEach(function (c) { if (!choice && c.default) choice = c; });
+    if (!choice) choice = grp.choices[0];
+    if (choice) {
+      chosen[grp.id] = choice.id;
+      chosenChoice[grp.id] = choice;
+    }
   });
   let price = item.price;
   const labelParts = [];
-  Object.keys(item.options).forEach(function (groupId) {
-    const group = item.options[groupId];
-    const choice = group[chosen[groupId]];
-    price += Number(choice[1]) || 0;
-    if (!choice[2]) labelParts.push(optionLabel(groupId, choice[0]));
+  (item.groups || []).forEach(function (grp) {
+    const choice = chosenChoice[grp.id];
+    if (!choice) return;
+    price += Number(choice.price) || 0;
+    if (!choice.default) labelParts.push(optionLabel(grp.id, choice.id, choice.label));
   });
   return {
     id: id, name: item.name, opts: labelParts.join(' · '),
@@ -240,8 +304,9 @@ function sanitizeCatalog(raw) {
       desc: cleanStr(it.desc, 300),
       cat: MENU_CATS.indexOf(it.cat) >= 0 ? it.cat : 'drinks',
       price: cleanInt(it.price, 0, 100000, 0),
-      img: MENU_IMAGES.indexOf(it.img) >= 0 ? it.img : 'latte',
-      hidden: !!it.hidden
+      img: isAllowedImageValue(it.img) ? it.img : 'latte',
+      hidden: !!it.hidden,
+      options: sanitizeOptions(it.options)
     });
   });
   const offers = [];
@@ -266,7 +331,7 @@ function sanitizeCatalog(raw) {
       badge: cleanStr(o.badge, 20),
       price: cleanInt(o.price, 0, 100000, 0),
       oldPrice: cleanInt(o.oldPrice, 0, 100000, 0),
-      image: OFFER_IMAGES.indexOf(o.image) >= 0 ? o.image : '',
+      image: (o.image === '' || isAllowedImageValue(o.image)) ? o.image : '',
       active: o.active !== false,
       startsAt: dateStr(o.startsAt),
       endsAt: dateStr(o.endsAt)
@@ -352,15 +417,15 @@ async function handlePost(body, request, env, origin, nowMs) {
     if (name.length < 2) return fail('name_required', 400, origin, env);
     if (digits.length < 10 || digits.length > 15) return fail('phone_invalid', 400, origin, env);
     if (!Array.isArray(src.items) || !src.items.length || src.items.length > 30) return fail('bad_items', 400, origin, env);
+    const state = await readState(env);
     const items = [];
     for (let i = 0; i < src.items.length; i++) {
-      const priced = priceItem(src.items[i]);
+      const priced = priceItem(src.items[i], state.catalog.menu);
       if (!priced) return fail('bad_items', 400, origin, env);
       items.push({ id: priced.id, name: priced.name, opts: priced.opts, qty: priced.qty, price: priced.price, sum: priced.sum });
     }
     const total = items.reduce(function (sum, it) { return sum + it.sum; }, 0);
     const pickup = pickupInfo(src.pickup, nowMs);
-    const state = await readState(env);
     const today = dateKey(moscowParts(nowMs));
     let seq = state.seq.date === today ? state.seq.n : 0;
     seq += 1;
@@ -448,7 +513,7 @@ async function handlePost(body, request, env, origin, nowMs) {
     return json({ ok: true, statuses: statuses }, 200, origin, env);
   }
 
-  if (action === 'admin-state' || action === 'status' || action === 'admin-save-content') {
+  if (action === 'admin-state' || action === 'status' || action === 'admin-save-content' || action === 'admin-upload-image') {
     if (!(await verifyAdmin(request, env))) return fail('unauthorized', 401, origin, env);
     const rl = await rateLimit(env, action, request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
@@ -456,6 +521,19 @@ async function handlePost(body, request, env, origin, nowMs) {
 
     if (action === 'admin-state') {
       return json({ ok: true, orders: state.orders, surveys: state.surveys, catalog: state.catalog }, 200, origin, env);
+    }
+
+    if (action === 'admin-upload-image') {
+      const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
+      const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
+      if (!m) return fail('bad_image', 400, origin, env);
+      const b64 = m[2].replace(/\s+/g, '');
+      if (b64.length < 40) return fail('bad_image', 400, origin, env);
+      if (b64.length > 1800000) return fail('image_too_large', 413, origin, env);
+      const imgId = 'img-' + nowMs.toString(36) + toHex(crypto.getRandomValues(new Uint8Array(4)));
+      await env.CAFE_DATA.put('img:' + imgId, JSON.stringify({ mime: m[1], b64: b64 }));
+      const originUrl = new URL(request.url).origin;
+      return json({ ok: true, url: originUrl + '/api/image?id=' + imgId }, 200, origin, env);
     }
 
     if (action === 'admin-save-content') {
@@ -493,6 +571,31 @@ export default {
     const origin = request.headers.get('Origin') || '';
     const preflight = request.method === 'OPTIONS';
 
+    if (request.method === 'GET' && url.pathname === '/api/image') {
+      if (!env || !env.CAFE_DATA) return new Response('Not found', { status: 404 });
+      const imgId = String(url.searchParams.get('id') || '');
+      if (!/^img-[a-z0-9]+$/.test(imgId)) return new Response('Not found', { status: 404 });
+      const stored = await env.CAFE_DATA.get('img:' + imgId);
+      if (!stored) return new Response('Not found', { status: 404 });
+      try {
+        const obj = JSON.parse(stored);
+        if (!obj || typeof obj.b64 !== 'string' || ['image/jpeg', 'image/png', 'image/webp'].indexOf(obj.mime) < 0) return new Response('Not found', { status: 404 });
+        const bin = atob(obj.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': obj.mime,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff'
+          }
+        });
+      } catch (e) {
+        return new Response('Not found', { status: 404 });
+      }
+    }
+
     if (url.pathname !== API_PATH) return fail('not_found', 404, origin, env);
     if (!env || !env.CAFE_DATA) return fail('not_configured', 503, origin, env);
 
@@ -509,7 +612,7 @@ export default {
     if (contentType.toLowerCase().indexOf('application/json') !== 0) return fail('bad_content_type', 415, origin, env);
 
     const raw = await request.text();
-    if (raw.length > MAX_BODY) return fail('payload_too_large', 413, origin, env);
+    if (raw.length > MAX_UPLOAD_BODY) return fail('payload_too_large', 413, origin, env);
 
     let body;
     try {
@@ -518,6 +621,7 @@ export default {
       return fail('bad_json', 400, origin, env);
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('bad_request', 400, origin, env);
+    if (body.action !== 'admin-upload-image' && raw.length > MAX_BODY) return fail('payload_too_large', 413, origin, env);
 
     try {
       return await handlePost(body, request, env, origin, nowMs);
