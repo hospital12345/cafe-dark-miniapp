@@ -46,40 +46,16 @@ const RATE_LIMITS = {
   'status':        { limit: 120, window: 60 }
 };
 
-const MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'burger-beef', 'burger-chicken', 'chickenburger', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'medovik', 'donut', 'muffin', 'tiramisu'];
-const MENU_CATS = ['coffee', 'desserts', 'drinks', 'burgers', 'food', 'pizza'];
-const OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'burger-beef', 'burger-chicken', 'chickenburger', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
+const MENU_IMAGES = ['cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
+const MENU_CATS = ['desserts', 'burgers', 'food', 'pizza'];
+const OFFER_IMAGES = ['', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'hero', 'interior'];
 
 /* ---------- меню и цены (должны совпадать с assets/js/data.js) ---------- */
-const MILK = {
-  regular: ['Обычное', 0, true], lactose: ['Безлактозное', 30],
-  oat: ['Овсяное', 40], almond: ['Миндальное', 40],
-  coconut: ['Кокосовое', 40], none: ['Без молока', 0]
-};
-const SYRUP = {
-  none: ['Без сиропа', 0, true], vanilla: ['Ванильный', 40],
-  caramel: ['Карамельный', 40], hazelnut: ['Ореховый', 40],
-  salted: ['Солёная карамель', 40]
-};
-const CAFFEINE = {
-  regular: ['Обычный', 0, true], decaf: ['Без кофеина', 0], double: ['Двойной эспрессо', 60]
-};
-const SUGAR = { none: ['Без сахара', 0, true], one: ['1 ложка', 0], two: ['2 ложки', 0] };
-function sizeChoices(small, large, extra) {
-  return { small: [small, 0, true], large: [large, extra] };
-}
 const MENU = {
-  'cappuccino': { name: 'Капучино', price: 290, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
-  'latte':      { name: 'Латте', price: 320, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
-  'flat-white': { name: 'Флэт Уайт', price: 340, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
-  'americano':  { name: 'Американо', price: 240, options: { size: sizeChoices('250 мл', '350 мл', 60), syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
   'cheesecake': { name: 'Чизкейк в ассортименте', price: 150, options: {} },
   'berliner':   { name: 'Берлингер', price: 60, options: {} },
   'donut':      { name: 'Донат в ассортименте', price: 120, options: {} },
   'cookie':     { name: 'Кукис шоколадный', price: 100, options: {} },
-  'medovik':    { name: 'Медовик', price: 160, options: {} },
-  'muffin':     { name: 'Маффин большой', price: 100, options: {} },
-  'tiramisu':   { name: 'Тирамису', price: 160, options: {} },
   'burger-beef':    { name: 'Бургер с мраморной говядиной большой', price: 350, options: {} },
   'burger-chicken': { name: 'Бургер с курицей большой', price: 300, options: {} },
   'chickenburger':  { name: 'Чикенбургер', price: 100, options: {} },
@@ -92,11 +68,7 @@ const MENU = {
   'pizza-carbonara':  { name: 'Пицца чиз карбонара', price: 600, options: {} },
   'pizza-pepperoni':  { name: 'Пицца пепперони', price: 550, options: {} },
   'pizza-margherita': { name: 'Пицца маргарита', price: 500, options: {} },
-  'pizza-four-cheese': { name: 'Пицца 4 сыра', price: 600, options: {} },
-  'iced-latte': { name: 'Айс-латте', price: 290, options: { size: sizeChoices('300 мл', '450 мл', 70), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
-  'hotchoco':   { name: 'Горячий шоколад', price: 199, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, sugar: SUGAR } },
-  'bubble':     { name: 'Бабл-ти Тиффани', price: 270, options: { size: sizeChoices('400 мл', '500 мл', 80), milk: MILK, syrup: SYRUP, sugar: SUGAR } },
-  'tea-taiga':  { name: 'Таёжный сбор', price: 200, options: { size: sizeChoices('600 мл', '900 мл', 100), sugar: SUGAR } }
+  'pizza-four-cheese': { name: 'Пицца 4 сыра', price: 600, options: {} }
 };
 
 /* ---------- утилиты ---------- */
@@ -318,9 +290,9 @@ function sanitizeCatalog(raw) {
       id: id,
       name: name,
       desc: cleanStr(it.desc, 300),
-      cat: MENU_CATS.indexOf(it.cat) >= 0 ? it.cat : 'drinks',
+      cat: MENU_CATS.indexOf(it.cat) >= 0 ? it.cat : 'desserts',
       price: cleanInt(it.price, 0, 100000, 0),
-      img: isAllowedImageValue(it.img) ? it.img : 'latte',
+      img: isAllowedImageValue(it.img) ? it.img : 'cheesecake-assorti',
       hidden: !!it.hidden,
       options: sanitizeOptions(it.options)
     });

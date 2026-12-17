@@ -64,10 +64,10 @@ await test('CORS allowlist: allowed origin echoed, foreign origin blocked', asyn
 let createdOrder = null;
 await test('create: validates required name/phone and server-side prices/status', async () => {
   const ip = '10.0.0.1';
-  const noName = await call('POST', '/api', { action: 'create', order: { phone: '+79001234567', items: [{ id: 'latte', qty: 1 }] } }, { ip });
+  const noName = await call('POST', '/api', { action: 'create', order: { phone: '+79001234567', items: [{ id: 'burger-beef', qty: 1 }] } }, { ip });
   assert.equal(noName.res.status, 400);
   assert.equal(noName.data.error, 'name_required');
-  const badPhone = await call('POST', '/api', { action: 'create', order: { name: 'Иван', phone: '123', items: [{ id: 'latte', qty: 1 }] } }, { ip });
+  const badPhone = await call('POST', '/api', { action: 'create', order: { name: 'Иван', phone: '123', items: [{ id: 'burger-beef', qty: 1 }] } }, { ip });
   assert.equal(badPhone.data.error, 'phone_invalid');
   const badItem = await call('POST', '/api', { action: 'create', order: { name: 'Иван', phone: '+79001234567', items: [{ id: 'hacker', qty: 1 }] } }, { ip });
   assert.equal(badItem.data.error, 'bad_items');
@@ -78,15 +78,16 @@ await test('create: validates required name/phone and server-side prices/status'
       name: '  Иван  ', phone: '+7 900 123-45-67',
       status: 'done', total: 0, code: 'X-999', num: 999,
       pickup: { mode: 'slot', slot: '12:30' },
-      items: [{ id: 'latte', qty: 2, price: 1, sum: 1, opts: { size: 'large', milk: 'oat', syrup: 'vanilla', caffeine: 'double', sugar: 'one' } }]
+      items: [{ id: 'burger-beef', qty: 2, price: 1, sum: 1 }]
     }
   }, { ip });
   assert.equal(r.res.status, 200, JSON.stringify(r.data));
   const o = r.data.order;
   createdOrder = o;
   assert.equal(o.name, 'Иван');
-  assert.equal(o.total, 1040); // (320 + 60 + 40 + 40 + 60) * 2
-  assert.equal(o.items[0].sum, 1040);
+  assert.equal(o.total, 700); // 350 * 2
+  assert.equal(o.items[0].sum, 700);
+  assert.equal(o.items[0].name, 'Бургер с мраморной говядиной большой');
   assert.equal(o.status, 'new');
   assert.match(o.code, /^[A-G]-\d{3}$/);
   assert.ok(o.id.startsWith('o'));
@@ -202,12 +203,12 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
 
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
-    { id: 'latte', name: 'Латте', desc: 'Кофе', cat: 'coffee', price: 350, img: 'latte', hidden: false },
-    { id: 'custom-1', name: 'Сезонный раф', desc: 'Новинка', cat: 'coffee', price: 390, img: 'cappuccino', hidden: false },
+    { id: 'burger-beef', name: 'Бургер с мраморной говядиной большой', desc: 'Бургер', cat: 'burgers', price: 350, img: 'burger-beef', hidden: false },
+    { id: 'custom-1', name: 'Пицца 4 сыра', desc: 'Новинка', cat: 'pizza', price: 390, img: 'pizza-four-cheese', hidden: false },
     { id: 'evil', name: 'X', desc: '', cat: 'hacked', price: 'abc', img: 'https://evil/x.png', hidden: false }
   ];
   const offers = [
-    { id: 'promo-1', type: 'promo', title: 'Скидка 20%', subtitle: 'На всё меню', badge: '-20%', active: true, image: 'latte' },
+    { id: 'promo-1', type: 'promo', title: 'Скидка 20%', subtitle: 'На всё меню', badge: '-20%', active: true, image: 'burger-beef' },
     { id: 'promo-off', type: 'promo', title: 'Выключена', active: false },
     { id: 'promo-future', type: 'seasonal', title: 'Будущая', active: true, startsAt: '2099-01-01' },
     { id: 'promo-old', type: 'promo', title: 'Старая', active: true, endsAt: '2000-01-01' }
@@ -216,9 +217,9 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
   assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
   assert.equal(saved.data.catalog.menu.length, 3);
   const evil = saved.data.catalog.menu.find((m) => m.id === 'evil');
-  assert.equal(evil.cat, 'drinks');
+  assert.equal(evil.cat, 'desserts');
   assert.equal(evil.price, 0);
-  assert.equal(evil.img, 'latte');
+  assert.equal(evil.img, 'cheesecake-assorti');
   assert.equal(saved.data.catalog.offers.length, 4);
 
   const pub = await call('POST', '/api', { action: 'catalog' });
@@ -228,7 +229,7 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
 
   const admin = await call('POST', '/api', { action: 'admin-state' }, auth);
   assert.equal(admin.data.catalog.offers.length, 4);
-  assert.equal(admin.data.catalog.menu.find((m) => m.id === 'latte').price, 350);
+  assert.equal(admin.data.catalog.menu.find((m) => m.id === 'burger-beef').price, 350);
 
   const bad = await call('POST', '/api', { action: 'admin-save-content', menu: [], offers: [] }, auth);
   assert.equal(bad.res.status, 400);
@@ -237,16 +238,16 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
 await test('advanced options: custom item with size/milk/syrup priced by server; hidden rejected', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
-    { id: 'latte', name: 'Латте', desc: 'Кофе', cat: 'coffee', price: 320, img: 'latte', hidden: false, options: [] },
+    { id: 'burger-beef', name: 'Бургер с мраморной говядиной большой', desc: 'Бургер', cat: 'burgers', price: 350, img: 'burger-beef', hidden: false, options: [] },
     {
-      id: 'seasonal-raf', name: 'Тыквенный раф', desc: 'Сезонный', cat: 'coffee', price: 300, img: 'cappuccino', hidden: false,
+      id: 'seasonal-raf', name: 'Тыквенный раф', desc: 'Сезонный', cat: 'desserts', price: 300, img: 'cookie', hidden: false,
       options: [
         { id: 'size', title: 'Объём', choices: [{ id: 'small', label: '250 мл', price: 0, default: true }, { id: 'large', label: '350 мл', price: 60 }] },
         { id: 'milk', title: 'Молоко', choices: [{ id: 'regular', label: 'Обычное', price: 0, default: true }, { id: 'oat', label: 'Овсяное', price: 40 }, { id: 'none', label: 'Без молока', price: 0 }] },
         { id: 'syrup', title: 'Сироп', choices: [{ id: 'none', label: 'Без сиропа', price: 0, default: true }, { id: 'vanilla', label: 'Ванильный', price: 40 }] }
       ]
     },
-    { id: 'hidden-item', name: 'Скрытое', desc: '', cat: 'drinks', price: 100, img: 'latte', hidden: true, options: [] }
+    { id: 'hidden-item', name: 'Скрытое', desc: '', cat: 'desserts', price: 100, img: 'cookie', hidden: true, options: [] }
   ];
   const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
   assert.equal(saved.res.status, 200, JSON.stringify(saved.data));

@@ -6,20 +6,18 @@
   var CFG = window.CAFE_CONFIG;
   var CAFE = window.CAFE;
   var BASE_MENU = JSON.parse(JSON.stringify(CAFE.data.items));
-  var MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'burger-beef', 'burger-chicken', 'chickenburger', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'medovik', 'donut', 'muffin', 'tiramisu'];
-  var MENU_CATS = ['coffee', 'desserts', 'drinks', 'burgers', 'food', 'pizza'];
-  var OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'burger-beef', 'burger-chicken', 'chickenburger', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
-  var CAT_LABELS = { coffee: 'Кофе', desserts: 'Десерты', drinks: 'Напитки', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
+  var MENU_IMAGES = ['cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
+  var MENU_CATS = ['desserts', 'burgers', 'food', 'pizza'];
+  var OFFER_IMAGES = ['', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'hero', 'interior'];
+  var CAT_LABELS = { desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
   var IMAGE_LABELS = {
-    latte: 'Латте', cappuccino: 'Капучино', flatwhite: 'Флэт уайт', americano: 'Американо',
-    cheesecake: 'Чизкейк', 'cheesecake-assorti': 'Чизкейк в ассортименте', berliner: 'Берлингер',
+    'cheesecake-assorti': 'Чизкейк в ассортименте', berliner: 'Берлингер',
     'donat-assorti': 'Донат в ассортименте', cookie: 'Кукис шоколадный', caesar: 'Салат цезарь',
     pelmeni: 'Пельмени домашние', 'burger-beef': 'Бургер с мраморной говядиной', 'burger-chicken': 'Бургер с курицей',
     chickenburger: 'Чикенбургер', 'roti-ham': 'Лепёшка Роти', 'hotdog-french': 'Хот-дог французский',
     'hotdog-danish': 'Хот-дог датский', 'sandwich-ham-cheese': 'Сэндвич ветчина и сыр',
     'pizza-carbonara': 'Пицца чиз карбонара', 'pizza-pepperoni': 'Пицца пепперони',
     'pizza-margherita': 'Пицца маргарита', 'pizza-four-cheese': 'Пицца 4 сыра',
-    medovik: 'Медовик', donut: 'Донат', muffin: 'Маффин', tiramisu: 'Тирамису',
     hero: 'Главное фото', interior: 'Интерьер'
   };
   var OPTION_PRESETS = [
@@ -320,7 +318,7 @@
   }
   function isValidImageValue(v) { return isPresetImage(v) || isCustomImageUrl(v); }
   function imageUrl(v) {
-    if (!v) return 'assets/img/latte.jpg';
+    if (!v) return 'assets/img/cheesecake-assorti.jpg';
     if (/^(https?:|data:image\/)/i.test(v)) return v;
     return 'assets/img/' + v + '.jpg';
   }
@@ -399,8 +397,8 @@
         var id = String(r.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
         if (id.length < 2 || seen[id]) return;
         var b = baseById[id];
-        var catId = MENU_CATS.indexOf(r.cat) >= 0 ? r.cat : (b ? b.cat : 'drinks');
-        var img = isValidImageValue(r.img) ? r.img : (b ? b.img : 'latte');
+        var catId = MENU_CATS.indexOf(r.cat) >= 0 ? r.cat : (b ? b.cat : 'desserts');
+        var img = isValidImageValue(r.img) ? r.img : (b ? b.img : 'cheesecake-assorti');
         var price = Number(r.price);
         if (!isFinite(price) || price < 0) price = b ? b.price : 0;
         var name = String(r.name || (b ? b.name : '')).trim().slice(0, 80);
@@ -454,7 +452,7 @@
         return {
           id: it.id, name: it.name, desc: it.desc || '', cat: it.cat,
           price: Math.max(0, Math.round(Number(it.price) || 0)),
-          img: isValidImageValue(it.img) ? it.img : 'latte',
+          img: isValidImageValue(it.img) ? it.img : 'cheesecake-assorti',
           hidden: !!it.hidden,
           options: cloneOptionsForSave(it.options)
         };
@@ -1074,28 +1072,23 @@
   }
 
   /* ---------- рекомендации «добавить к заказу» ---------- */
-  var POPULAR_IDS = ['latte', 'cheesecake', 'berliner', 'donut', 'cookie', 'cappuccino', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-pepperoni', 'pizza-four-cheese', 'pizza-carbonara', 'pizza-margherita', 'tiramisu', 'americano', 'medovik', 'flatwhite', 'muffin', 'iced-latte', 'hotchoco', 'bubble'];
+  var POPULAR_IDS = ['cheesecake', 'berliner', 'donut', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-pepperoni', 'pizza-four-cheese', 'pizza-carbonara', 'pizza-margherita'];
   function getSuggestions(anchorItem, limit) {
     limit = limit || 4;
     var inCart = {};
-    var hasCoffee = false, hasDessert = false;
+    var hasDessert = false;
     state.cart.forEach(function (l) {
       inCart[l.id] = true;
       var it = CAFE.getItem(l.id);
-      if (!it) return;
-      if (it.cat === 'desserts') hasDessert = true; else hasCoffee = true;
+      if (it && it.cat === 'desserts') hasDessert = true;
     });
     var catOrder;
     if (anchorItem) {
-      catOrder = anchorItem.cat === 'desserts' ? ['coffee', 'drinks', 'desserts'] : ['desserts', 'coffee', 'drinks'];
-    } else if (hasCoffee && !hasDessert) {
-      catOrder = ['desserts', 'drinks', 'coffee'];
-    } else if (hasDessert && !hasCoffee) {
-      catOrder = ['coffee', 'drinks', 'desserts'];
-    } else if (hasCoffee && hasDessert) {
-      catOrder = ['drinks', 'desserts', 'coffee'];
+      catOrder = anchorItem.cat === 'desserts' ? ['food', 'burgers', 'pizza', 'desserts'] : ['desserts', 'food', 'burgers', 'pizza'];
+    } else if (hasDessert) {
+      catOrder = ['food', 'burgers', 'pizza', 'desserts'];
     } else {
-      catOrder = ['coffee', 'desserts', 'drinks'];
+      catOrder = ['desserts', 'food', 'burgers', 'pizza'];
     }
     function rank(it) {
       var idx = POPULAR_IDS.indexOf(it.id);
@@ -1351,7 +1344,7 @@
   }
 
   function menuHTML(params) {
-    var catId = CAFE.getCategory(params.cat) ? params.cat : 'coffee';
+    var catId = CAFE.getCategory(params.cat) ? params.cat : CAFE.data.categories[0].id;
     var q = params.q || '';
     var searching = !!(q.trim() || state.searchOpen);
     var chips = CAFE.data.categories.map(function (c) {
@@ -1363,7 +1356,7 @@
 
     var searchBar = searching
       ? '<div class="searchbar" role="search">' + icon('search') +
-          '<input id="menu-search" type="search" name="q" value="' + esc(q) + '" placeholder="Например, латте…" aria-label="Поиск по меню" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
+          '<input id="menu-search" type="search" name="q" value="' + esc(q) + '" placeholder="Например, бургер…" aria-label="Поиск по меню" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
           '<button type="button" class="search-clear" data-action="clear-search" aria-label="Очистить поиск"' + (q ? '' : ' hidden') + '>' + icon('close') + '</button>' +
         '</div>'
       : '';
@@ -2403,7 +2396,7 @@
     var opts = data.options || [];
     return '' +
       '<div class="lp-dish">' +
-        '<img class="lp-img" src="' + esc(imageUrl(data.img || 'latte')) + '" alt="">' +
+        '<img class="lp-img" src="' + esc(imageUrl(data.img || 'cheesecake-assorti')) + '" alt="">' +
         '<div class="lp-text">' +
           '<div class="lp-name">' + esc(data.name || 'Название блюда') + '</div>' +
           '<div class="lp-desc">' + esc(data.desc || 'Описание появится здесь') + '</div>' +
@@ -2466,8 +2459,8 @@
       for (var i = 0; i < CAFE.data.items.length; i++) if (CAFE.data.items[i].id === itemId) item = CAFE.data.items[i];
       if (!item) return;
     }
-    var selCat = item ? item.cat : 'coffee';
-    var selImg = item && isValidImageValue(item.img) ? item.img : 'latte';
+    var selCat = item ? item.cat : MENU_CATS[0];
+    var selImg = item && isValidImageValue(item.img) ? item.img : 'cheesecake-assorti';
     openSheet(
       sheetHeader(item ? 'Изменить блюдо' : 'Новое блюдо', 'Сверху — как карточка выглядит у гостей') +
       '<div class="live-preview" id="mi-live-preview">' + menuItemPreviewHTML({ name: item ? item.name : '', price: item ? item.price : 0, cat: selCat, desc: item ? item.desc : '', img: selImg, hidden: item ? item.hidden : false, options: item && item.options ? sanitizeClientOptions(item.options) : [] }) + '</div>' +
@@ -2590,8 +2583,8 @@
     if (name.length < 2) { err.textContent = 'Укажите название (минимум 2 символа).'; err.hidden = false; form.elements.name.focus(); return; }
     if (!isFinite(priceNum) || priceNum < 0) { err.textContent = 'Укажите корректную цену.'; err.hidden = false; form.elements.price.focus(); return; }
     priceNum = Math.min(100000, Math.round(priceNum));
-    if (MENU_CATS.indexOf(cat) < 0) cat = 'coffee';
-    if (!isValidImageValue(img)) img = 'latte';
+    if (MENU_CATS.indexOf(cat) < 0) cat = MENU_CATS[0];
+    if (!isValidImageValue(img)) img = 'cheesecake-assorti';
     var options = collectOptionsFromForm(form);
     state.manageBusy = true;
     if (btn) btn.disabled = true;
@@ -2955,7 +2948,7 @@
   function refreshDishList() {
     var box = document.getElementById('dish-list');
     if (!box) return;
-    var catId = CAFE.getCategory(state.route.params.cat) ? state.route.params.cat : 'coffee';
+    var catId = CAFE.getCategory(state.route.params.cat) ? state.route.params.cat : CAFE.data.categories[0].id;
     box.innerHTML = dishListHTML(catId, state.route.params.q || '');
     syncChips(state.route.params.q || '', catId);
   }
@@ -3618,14 +3611,14 @@
         var params = state.route.params;
         if (!state.searchOpen) {
           delete params.q;
-          replaceUrl('#/menu?cat=' + encodeURIComponent(params.cat || 'coffee'));
+          replaceUrl('#/menu?cat=' + encodeURIComponent(params.cat || CAFE.data.categories[0].id));
         }
         render({ focusSearch: state.searchOpen });
         break;
       }
       case 'clear-search': {
         state.route.params.q = '';
-        replaceUrl('#/menu?cat=' + encodeURIComponent(state.route.params.cat || 'coffee'));
+        replaceUrl('#/menu?cat=' + encodeURIComponent(state.route.params.cat || CAFE.data.categories[0].id));
         var qInput = document.getElementById('menu-search');
         if (qInput) {
           qInput.value = '';
@@ -4001,7 +3994,7 @@
     if (e.target && e.target.id === 'menu-search') {
       var val = e.target.value;
       state.route.params.q = val;
-      var cat = state.route.params.cat || 'coffee';
+      var cat = state.route.params.cat || CAFE.data.categories[0].id;
       var hash = '#/menu?cat=' + encodeURIComponent(cat) + (val ? '&q=' + encodeURIComponent(val) : '');
       replaceUrl(hash);
       var clr = document.querySelector('.search-clear');
