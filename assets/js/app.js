@@ -6,13 +6,14 @@
   var CFG = window.CAFE_CONFIG;
   var CAFE = window.CAFE;
   var BASE_MENU = JSON.parse(JSON.stringify(CAFE.data.items));
-  var MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'medovik', 'donut', 'muffin', 'tiramisu'];
+  var MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu'];
   var MENU_CATS = ['coffee', 'desserts', 'drinks'];
-  var OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
+  var OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
   var CAT_LABELS = { coffee: 'Кофе', desserts: 'Десерты', drinks: 'Напитки' };
   var IMAGE_LABELS = {
     latte: 'Латте', cappuccino: 'Капучино', flatwhite: 'Флэт уайт', americano: 'Американо',
-    cheesecake: 'Чизкейк', medovik: 'Медовик', donut: 'Донат', muffin: 'Маффин', tiramisu: 'Тирамису',
+    cheesecake: 'Чизкейк', 'cheesecake-assorti': 'Чизкейк в ассортименте', berliner: 'Берлингер',
+    medovik: 'Медовик', donut: 'Донат', muffin: 'Маффин', tiramisu: 'Тирамису',
     hero: 'Главное фото', interior: 'Интерьер'
   };
   var OPTION_PRESETS = [
@@ -1067,7 +1068,7 @@
   }
 
   /* ---------- рекомендации «добавить к заказу» ---------- */
-  var POPULAR_IDS = ['latte', 'cheesecake', 'cappuccino', 'tiramisu', 'donut', 'americano', 'medovik', 'flatwhite', 'muffin', 'iced-latte', 'hotchoco', 'bubble'];
+  var POPULAR_IDS = ['latte', 'cheesecake', 'berliner', 'cappuccino', 'tiramisu', 'donut', 'americano', 'medovik', 'flatwhite', 'muffin', 'iced-latte', 'hotchoco', 'bubble'];
   function getSuggestions(anchorItem, limit) {
     limit = limit || 4;
     var inCart = {};

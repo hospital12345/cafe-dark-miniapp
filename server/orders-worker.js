@@ -46,9 +46,9 @@ const RATE_LIMITS = {
   'status':        { limit: 120, window: 60 }
 };
 
-const MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'medovik', 'donut', 'muffin', 'tiramisu'];
+const MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu'];
 const MENU_CATS = ['coffee', 'desserts', 'drinks'];
-const OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
+const OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
 
 /* ---------- меню и цены (должны совпадать с assets/js/data.js) ---------- */
 const MILK = {
@@ -73,7 +73,8 @@ const MENU = {
   'latte':      { name: 'Латте', price: 320, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
   'flat-white': { name: 'Флэт Уайт', price: 340, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
   'americano':  { name: 'Американо', price: 240, options: { size: sizeChoices('250 мл', '350 мл', 60), syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
-  'cheesecake': { name: 'Чизкейк', price: 150, options: {} },
+  'cheesecake': { name: 'Чизкейк в ассортименте', price: 150, options: {} },
+  'berliner':   { name: 'Берлингер', price: 60, options: {} },
   'medovik':    { name: 'Медовик', price: 160, options: {} },
   'donut':      { name: 'Донат', price: 120, options: {} },
   'muffin':     { name: 'Маффин большой', price: 100, options: {} },

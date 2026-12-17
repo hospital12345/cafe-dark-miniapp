@@ -75,8 +75,10 @@ window.CAFE_DATA = (function () {
         options: [sizeGroup('250 мл', '350 мл', 60), syrupGroup(), caffeineGroup(), sugarGroup()] },
 
       /* ---- Десерты ---- */
-      { id: 'cheesecake', cat: 'desserts', name: 'Чизкейк', price: 150, img: 'cheesecake',
-        desc: 'Нежный чизкейк с ягодным соусом и свежими ягодами.' },
+      { id: 'cheesecake', cat: 'desserts', name: 'Чизкейк в ассортименте', price: 150, img: 'cheesecake-assorti',
+        desc: 'В ассортименте — 1 на выбор. Вес 100 г.' },
+      { id: 'berliner', cat: 'desserts', name: 'Берлингер', price: 60, img: 'berliner',
+        desc: 'В ассортименте. Вес 36 г.' },
       { id: 'medovik', cat: 'desserts', name: 'Медовик', price: 160, img: 'medovik',
         desc: 'Слоёный медовик с кремом и черникой.' },
       { id: 'donut', cat: 'desserts', name: 'Донат', price: 120, img: 'donut',
