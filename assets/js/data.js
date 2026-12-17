@@ -57,7 +57,9 @@ window.CAFE_DATA = (function () {
     categories: [
       { id: 'coffee',   title: 'Кофе' },
       { id: 'desserts', title: 'Десерты' },
-      { id: 'drinks',   title: 'Напитки' }
+      { id: 'drinks',   title: 'Напитки' },
+      { id: 'food',     title: 'Еда' },
+      { id: 'pizza',    title: 'Пицца' }
     ],
     items: [
       /* ---- Кофе ---- */
@@ -78,15 +80,31 @@ window.CAFE_DATA = (function () {
       { id: 'cheesecake', cat: 'desserts', name: 'Чизкейк в ассортименте', price: 150, img: 'cheesecake-assorti',
         desc: 'В ассортименте — 1 на выбор. Вес 100 г.' },
       { id: 'berliner', cat: 'desserts', name: 'Берлингер', price: 60, img: 'berliner',
-        desc: 'В ассортименте. Вес 36 г.' },
+        desc: 'В ассортименте — на выбор. Вес 36 г.' },
+      { id: 'donut', cat: 'desserts', name: 'Донат в ассортименте', price: 120, img: 'donat-assorti',
+        desc: 'В ассортименте — на выбор. Вес 70 г.' },
+      { id: 'cookie', cat: 'desserts', name: 'Кукис шоколадный', price: 100, img: 'cookie',
+        desc: 'Шоколадное печенье с кусочками шоколада. Вес 70 г.' },
       { id: 'medovik', cat: 'desserts', name: 'Медовик', price: 160, img: 'medovik',
         desc: 'Слоёный медовик с кремом и черникой.' },
-      { id: 'donut', cat: 'desserts', name: 'Донат', price: 120, img: 'donut',
-        desc: 'Пышный пончик в шоколадной глазури с орехами.' },
       { id: 'muffin', cat: 'desserts', name: 'Маффин большой', price: 100, img: 'muffin',
         desc: 'Мягкий маффин с черникой.' },
       { id: 'tiramisu', cat: 'desserts', name: 'Тирамису', price: 160, img: 'tiramisu',
         desc: 'Классический тирамису с какао.' },
+
+      /* ---- Еда ---- */
+      { id: 'caesar', cat: 'food', name: 'Салат цезарь с курицей', price: 250, img: 'caesar',
+        desc: 'Классический салат с курицей. Вес 250 г.' },
+      { id: 'pelmeni', cat: 'food', name: 'Пельмени домашние', price: 250, img: 'pelmeni',
+        desc: 'Домашние пельмени, 12 шт. в порции.' },
+
+      /* ---- Пицца ---- */
+      { id: 'pizza-carbonara', cat: 'pizza', name: 'Пицца чиз карбонара', price: 600, img: 'pizza-carbonara',
+        desc: 'Вес 420 г.' },
+      { id: 'pizza-pepperoni', cat: 'pizza', name: 'Пицца пепперони', price: 550, img: 'pizza-pepperoni',
+        desc: 'Вес 400 г.' },
+      { id: 'pizza-margherita', cat: 'pizza', name: 'Пицца маргарита', price: 500, img: 'pizza-margherita',
+        desc: 'Вес 390 г.' },
 
       /* ---- Напитки ---- */
       { id: 'iced-latte', cat: 'drinks', name: 'Айс-латте', price: 290, img: 'flatwhite',

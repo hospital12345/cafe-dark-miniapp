@@ -46,9 +46,9 @@ const RATE_LIMITS = {
   'status':        { limit: 120, window: 60 }
 };
 
-const MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu'];
-const MENU_CATS = ['coffee', 'desserts', 'drinks'];
-const OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
+const MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'medovik', 'donut', 'muffin', 'tiramisu'];
+const MENU_CATS = ['coffee', 'desserts', 'drinks', 'food', 'pizza'];
+const OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
 
 /* ---------- меню и цены (должны совпадать с assets/js/data.js) ---------- */
 const MILK = {
@@ -75,10 +75,16 @@ const MENU = {
   'americano':  { name: 'Американо', price: 240, options: { size: sizeChoices('250 мл', '350 мл', 60), syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
   'cheesecake': { name: 'Чизкейк в ассортименте', price: 150, options: {} },
   'berliner':   { name: 'Берлингер', price: 60, options: {} },
+  'donut':      { name: 'Донат в ассортименте', price: 120, options: {} },
+  'cookie':     { name: 'Кукис шоколадный', price: 100, options: {} },
   'medovik':    { name: 'Медовик', price: 160, options: {} },
-  'donut':      { name: 'Донат', price: 120, options: {} },
   'muffin':     { name: 'Маффин большой', price: 100, options: {} },
   'tiramisu':   { name: 'Тирамису', price: 160, options: {} },
+  'caesar':     { name: 'Салат цезарь с курицей', price: 250, options: {} },
+  'pelmeni':    { name: 'Пельмени домашние', price: 250, options: {} },
+  'pizza-carbonara':  { name: 'Пицца чиз карбонара', price: 600, options: {} },
+  'pizza-pepperoni':  { name: 'Пицца пепперони', price: 550, options: {} },
+  'pizza-margherita': { name: 'Пицца маргарита', price: 500, options: {} },
   'iced-latte': { name: 'Айс-латте', price: 290, options: { size: sizeChoices('300 мл', '450 мл', 70), milk: MILK, syrup: SYRUP, caffeine: CAFFEINE, sugar: SUGAR } },
   'hotchoco':   { name: 'Горячий шоколад', price: 199, options: { size: sizeChoices('250 мл', '350 мл', 60), milk: MILK, syrup: SYRUP, sugar: SUGAR } },
   'bubble':     { name: 'Бабл-ти Тиффани', price: 270, options: { size: sizeChoices('400 мл', '500 мл', 80), milk: MILK, syrup: SYRUP, sugar: SUGAR } },

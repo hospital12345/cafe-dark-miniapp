@@ -6,14 +6,16 @@
   var CFG = window.CAFE_CONFIG;
   var CAFE = window.CAFE;
   var BASE_MENU = JSON.parse(JSON.stringify(CAFE.data.items));
-  var MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu'];
-  var MENU_CATS = ['coffee', 'desserts', 'drinks'];
-  var OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
-  var CAT_LABELS = { coffee: 'Кофе', desserts: 'Десерты', drinks: 'Напитки' };
+  var MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'medovik', 'donut', 'muffin', 'tiramisu'];
+  var MENU_CATS = ['coffee', 'desserts', 'drinks', 'food', 'pizza'];
+  var OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'caesar', 'pelmeni', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
+  var CAT_LABELS = { coffee: 'Кофе', desserts: 'Десерты', drinks: 'Напитки', food: 'Еда', pizza: 'Пицца' };
   var IMAGE_LABELS = {
     latte: 'Латте', cappuccino: 'Капучино', flatwhite: 'Флэт уайт', americano: 'Американо',
     cheesecake: 'Чизкейк', 'cheesecake-assorti': 'Чизкейк в ассортименте', berliner: 'Берлингер',
-    medovik: 'Медовик', donut: 'Донат', muffin: 'Маффин', tiramisu: 'Тирамису',
+    'donat-assorti': 'Донат в ассортименте', cookie: 'Кукис шоколадный', caesar: 'Салат цезарь',
+    pelmeni: 'Пельмени домашние', 'pizza-carbonara': 'Пицца чиз карбонара', 'pizza-pepperoni': 'Пицца пепперони',
+    'pizza-margherita': 'Пицца маргарита', medovik: 'Медовик', donut: 'Донат', muffin: 'Маффин', tiramisu: 'Тирамису',
     hero: 'Главное фото', interior: 'Интерьер'
   };
   var OPTION_PRESETS = [
@@ -1068,7 +1070,7 @@
   }
 
   /* ---------- рекомендации «добавить к заказу» ---------- */
-  var POPULAR_IDS = ['latte', 'cheesecake', 'berliner', 'cappuccino', 'tiramisu', 'donut', 'americano', 'medovik', 'flatwhite', 'muffin', 'iced-latte', 'hotchoco', 'bubble'];
+  var POPULAR_IDS = ['latte', 'cheesecake', 'berliner', 'donut', 'cookie', 'cappuccino', 'caesar', 'pelmeni', 'pizza-pepperoni', 'pizza-carbonara', 'pizza-margherita', 'tiramisu', 'americano', 'medovik', 'flatwhite', 'muffin', 'iced-latte', 'hotchoco', 'bubble'];
   function getSuggestions(anchorItem, limit) {
     limit = limit || 4;
     var inCart = {};
