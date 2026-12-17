@@ -569,33 +569,100 @@
     } catch (e) {}
   }
   /* Запрос к общему API. Возвращает Promise; ошибки — с полями code/status/retryAfter. */
+  var RACE_ACTIONS = { 'catalog': 1, 'admin-state': 1, 'statuses': 1, 'admin-login': 1 };
+  var NO_TIMEOUT_FALLBACK_ACTIONS = { 'create': 1, 'survey': 1 };
+  function apiHeaders(opts) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
+    return headers;
+  }
+  function apiErrorFrom(res, data) {
+    var err = new Error((data && data.error) || ('http_' + res.status));
+    err.code = (data && data.error) || ('http_' + res.status);
+    err.status = res.status;
+    err.retryAfter = (data && data.retryAfter) || Number(res.headers.get('Retry-After')) || 0;
+    return err;
+  }
+  function networkError() {
+    var err = new TypeError('network_error');
+    err.code = 'network_error';
+    return err;
+  }
+  /* Чтение и вход: отправляем запрос параллельно на все адреса API и берём
+     первый успешный ответ. Так панель не ждёт 4–15 секунд недоступный домен. */
+  function raceApi(urls, payload, opts) {
+    return new Promise(function (resolve, reject) {
+      var pending = urls.length, finished = false, firstErr = null, graceTimer = null;
+      var controllers = [];
+      function finishError() {
+        if (finished) return;
+        finished = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        reject(firstErr || networkError());
+      }
+      function fail(err) {
+        if (finished) return;
+        if (err && !firstErr) firstErr = err;
+        pending -= 1;
+        // если один адрес уже ответил ошибкой (например, неверный PIN), не ждём
+        // зависший второй дольше секунды
+        if (firstErr && firstErr.status && !graceTimer) graceTimer = setTimeout(finishError, 1000);
+        if (pending <= 0) finishError();
+      }
+      urls.forEach(function (url) {
+        var controller = window.AbortController ? new AbortController() : null;
+        if (controller) controllers.push(controller);
+        var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
+        if (controller) fetchOpts.signal = controller.signal;
+        var timer = setTimeout(function () { if (controller) { try { controller.abort(); } catch (e) {} } }, 12000);
+        var request;
+        try {
+          request = fetch(url, fetchOpts);
+        } catch (e) {
+          clearTimeout(timer);
+          fail(e);
+          return;
+        }
+        Promise.resolve(request).then(function (res) {
+          clearTimeout(timer);
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok || data.ok === false) { fail(apiErrorFrom(res, data)); return; }
+            if (finished) return;
+            finished = true;
+            if (graceTimer) clearTimeout(graceTimer);
+            rememberApiUrl(url);
+            controllers.forEach(function (c) { try { c.abort(); } catch (e) {} });
+            resolve(data);
+          });
+        }, function (err) {
+          clearTimeout(timer);
+          fail(err);
+        });
+      });
+    });
+  }
   function apiRequest(payload, opts) {
     opts = opts || {};
     if (!apiConfigured()) return Promise.reject(Object.assign(new Error('no_api'), { code: 'no_api' }));
     var urls = apiBaseUrls();
+    var action = payload && payload.action;
+    // admin-login всегда проверяет оба адреса параллельно; остальные чтения —
+    // только пока рабочий адрес ещё не запомнен (потом опросы идут в один адрес)
+    if (urls.length > 1 && RACE_ACTIONS[action] && (action === 'admin-login' || !state.apiWorkingUrl)) {
+      return raceApi(urls, payload, opts);
+    }
     function tryUrl(idx) {
-      if (idx >= urls.length) {
-        var nerr = new TypeError('network_error');
-        nerr.code = 'network_error';
-        return Promise.reject(nerr);
-      }
+      if (idx >= urls.length) return Promise.reject(networkError());
       var url = urls[idx];
-      var headers = { 'Content-Type': 'application/json' };
-      if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
-      var controller = null, timer = null;
-      var fetchOpts = {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify(payload),
-        cache: 'no-store'
-      };
+      var controller = null, timer = null, timedOut = false;
+      var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
       if (window.AbortController) {
         controller = new AbortController();
         fetchOpts.signal = controller.signal;
-        // на основной адрес даём короткий таймаут, чтобы быстро уйти на резервный;
-        // последнему адресу — полный таймаут (холодный старт прокси Vercel)
-        var attemptTimeout = idx < urls.length - 1 ? 4500 : 15000;
-        timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, attemptTimeout);
+        // изменяющие запросы идут на уже проверенный рабочий адрес; резервный —
+        // только при мгновенной сетевой ошибке (обрыв/домен недоступен)
+        var attemptTimeout = idx < urls.length - 1 ? 10000 : 15000;
+        timer = setTimeout(function () { timedOut = true; try { controller.abort(); } catch (e) {} }, attemptTimeout);
       }
       var request;
       try {
@@ -608,18 +675,13 @@
         if (timer) clearTimeout(timer);
         rememberApiUrl(url);
         return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok || data.ok === false) {
-            var err = new Error((data && data.error) || ('http_' + res.status));
-            err.code = (data && data.error) || ('http_' + res.status);
-            err.status = res.status;
-            err.retryAfter = (data && data.retryAfter) || Number(res.headers.get('Retry-After')) || 0;
-            throw err;
-          }
+          if (!res.ok || data.ok === false) throw apiErrorFrom(res, data);
           return data;
         });
       }, function () {
         if (timer) clearTimeout(timer);
-        // сетевая ошибка/таймаут/домен недоступен — пробуем резервный адрес API
+        // таймаут заказа/анкеты не повторяем на другом адресе, чтобы не создать дубль
+        if (timedOut && NO_TIMEOUT_FALLBACK_ACTIONS[action]) return Promise.reject(networkError());
         return tryUrl(idx + 1);
       });
     }
