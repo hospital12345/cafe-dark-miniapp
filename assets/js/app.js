@@ -152,12 +152,13 @@
     return !!((CFG.ordersApiUrl || CFG.ordersApiFallbackUrl) && window.fetch);
   }
   function apiBaseUrls() {
-    var list = [];
-    if (state.apiWorkingUrl) list.push(state.apiWorkingUrl);
-    if (CFG.ordersApiUrl) list.push(CFG.ordersApiUrl);
-    if (CFG.ordersApiFallbackUrl) list.push(CFG.ordersApiFallbackUrl);
+    var configured = [];
+    if (CFG.ordersApiUrl) configured.push(CFG.ordersApiUrl);
+    if (CFG.ordersApiFallbackUrl) configured.push(CFG.ordersApiFallbackUrl);
     var out = [];
-    list.forEach(function (u) { if (u && out.indexOf(u) < 0) out.push(u); });
+    // сохранённый рабочий адрес используем, только если он всё ещё прописан в конфиге
+    if (state.apiWorkingUrl && configured.indexOf(state.apiWorkingUrl) >= 0) out.push(state.apiWorkingUrl);
+    configured.forEach(function (u) { if (out.indexOf(u) < 0) out.push(u); });
     return out;
   }
   function rememberApiUrl(url) {
