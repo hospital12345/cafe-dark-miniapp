@@ -67,7 +67,7 @@
     surveys: 'cafe_dark_surveys_v1',
     adminSound: 'cafe_dark_admin_sound_v1',
     catalog: 'cafe_dark_catalog_v1',
-    apiUrl: 'cafe_dark_api_url_v1'
+    apiUrl: 'cafe_dark_api_url_v2'
   };
 
   var moneyFmt = new Intl.NumberFormat('ru-RU', {
@@ -592,7 +592,10 @@
       if (window.AbortController) {
         controller = new AbortController();
         fetchOpts.signal = controller.signal;
-        timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, 15000);
+        // на основной адрес даём короткий таймаут, чтобы быстро уйти на резервный;
+        // последнему адресу — полный таймаут (холодный старт прокси Vercel)
+        var attemptTimeout = idx < urls.length - 1 ? 4500 : 15000;
+        timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, attemptTimeout);
       }
       var request;
       try {
