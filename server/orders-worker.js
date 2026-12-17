@@ -36,10 +36,16 @@ const RATE_LIMITS = {
   'create':        { limit: 5,   window: 120 }, // заказы: 5 за 2 минуты с IP
   'survey':        { limit: 2,   window: 900 }, // анкеты: 2 за 15 минут
   'statuses':      { limit: 30,  window: 60 },  // проверка статусов своих заказов
+  'catalog':       { limit: 120, window: 60 },  // публичное меню и акции
   'admin-login':   { limit: 5,   window: 300 }, // защита PIN от перебора
   'admin-state':   { limit: 60,  window: 60 },
+  'admin-save-content': { limit: 30, window: 60 },
   'status':        { limit: 120, window: 60 }
 };
+
+const MENU_IMAGES = ['latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'medovik', 'donut', 'muffin', 'tiramisu'];
+const MENU_CATS = ['coffee', 'desserts', 'drinks'];
+const OFFER_IMAGES = ['', 'latte', 'cappuccino', 'flatwhite', 'americano', 'cheesecake', 'medovik', 'donut', 'muffin', 'tiramisu', 'hero', 'interior'];
 
 /* ---------- меню и цены (должны совпадать с assets/js/data.js) ---------- */
 const MILK = {
@@ -217,13 +223,65 @@ function sanitizeStatusHistory(history, fallbackStatus, fallbackAt) {
   });
   return out.length ? out : [{ status: fallbackStatus, at: fallbackAt }];
 }
+function sanitizeCatalog(raw) {
+  const c = raw && typeof raw === 'object' ? raw : {};
+  const menu = [];
+  const seenMenu = {};
+  (Array.isArray(c.menu) ? c.menu : []).slice(0, 100).forEach(function (it) {
+    if (!it || typeof it !== 'object') return;
+    const id = String(it.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+    if (id.length < 2 || seenMenu[id]) return;
+    seenMenu[id] = true;
+    const name = cleanStr(it.name, 80);
+    if (!name) return;
+    menu.push({
+      id: id,
+      name: name,
+      desc: cleanStr(it.desc, 300),
+      cat: MENU_CATS.indexOf(it.cat) >= 0 ? it.cat : 'drinks',
+      price: cleanInt(it.price, 0, 100000, 0),
+      img: MENU_IMAGES.indexOf(it.img) >= 0 ? it.img : 'latte',
+      hidden: !!it.hidden
+    });
+  });
+  const offers = [];
+  const seenOffers = {};
+  (Array.isArray(c.offers) ? c.offers : []).slice(0, 50).forEach(function (o) {
+    if (!o || typeof o !== 'object') return;
+    const id = String(o.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+    if (id.length < 2 || seenOffers[id]) return;
+    seenOffers[id] = true;
+    const title = cleanStr(o.title, 80);
+    if (title.length < 2) return;
+    function dateStr(v) {
+      const s = typeof v === 'string' ? v.trim() : '';
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+    }
+    offers.push({
+      id: id,
+      type: o.type === 'seasonal' ? 'seasonal' : 'promo',
+      title: title,
+      subtitle: cleanStr(o.subtitle, 120),
+      description: cleanStr(o.description, 300),
+      badge: cleanStr(o.badge, 20),
+      price: cleanInt(o.price, 0, 100000, 0),
+      oldPrice: cleanInt(o.oldPrice, 0, 100000, 0),
+      image: OFFER_IMAGES.indexOf(o.image) >= 0 ? o.image : '',
+      active: o.active !== false,
+      startsAt: dateStr(o.startsAt),
+      endsAt: dateStr(o.endsAt)
+    });
+  });
+  return { menu: menu, offers: offers };
+}
 function normalizeState(raw) {
   let s = {};
   try { s = raw ? JSON.parse(raw) : {}; } catch (e) { s = {}; }
   return {
     orders: Array.isArray(s.orders) ? s.orders : [],
     surveys: Array.isArray(s.surveys) ? s.surveys : [],
-    seq: s.seq && typeof s.seq === 'object' ? { date: String(s.seq.date || ''), n: cleanInt(s.seq.n, 0, 100000, 0) } : { date: '', n: 0 }
+    seq: s.seq && typeof s.seq === 'object' ? { date: String(s.seq.date || ''), n: cleanInt(s.seq.n, 0, 100000, 0) } : { date: '', n: 0 },
+    catalog: sanitizeCatalog(s.catalog)
   };
 }
 async function readState(env) {
@@ -326,6 +384,20 @@ async function handlePost(body, request, env, origin, nowMs) {
     return json({ ok: true, order: order }, 200, origin, env);
   }
 
+  if (action === 'catalog') {
+    const rl = await rateLimit(env, 'catalog', request);
+    if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
+    const state = await readState(env);
+    const today = dateKey(moscowParts(nowMs));
+    const offers = state.catalog.offers.filter(function (o) {
+      if (o.active === false) return false;
+      if (o.startsAt && o.startsAt > today) return false;
+      if (o.endsAt && o.endsAt < today) return false;
+      return true;
+    });
+    return json({ ok: true, catalog: { menu: state.catalog.menu, offers: offers } }, 200, origin, env);
+  }
+
   if (action === 'survey') {
     const rl = await rateLimit(env, 'survey', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
@@ -376,14 +448,23 @@ async function handlePost(body, request, env, origin, nowMs) {
     return json({ ok: true, statuses: statuses }, 200, origin, env);
   }
 
-  if (action === 'admin-state' || action === 'status') {
+  if (action === 'admin-state' || action === 'status' || action === 'admin-save-content') {
     if (!(await verifyAdmin(request, env))) return fail('unauthorized', 401, origin, env);
     const rl = await rateLimit(env, action, request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const state = await readState(env);
 
     if (action === 'admin-state') {
-      return json({ ok: true, orders: state.orders, surveys: state.surveys }, 200, origin, env);
+      return json({ ok: true, orders: state.orders, surveys: state.surveys, catalog: state.catalog }, 200, origin, env);
+    }
+
+    if (action === 'admin-save-content') {
+      if (!Array.isArray(body.menu) || !Array.isArray(body.offers)) return fail('bad_content', 400, origin, env);
+      const catalog = sanitizeCatalog({ menu: body.menu, offers: body.offers });
+      if (!catalog.menu.length) return fail('bad_content', 400, origin, env);
+      state.catalog = catalog;
+      await saveState(env, state);
+      return json({ ok: true, catalog: catalog }, 200, origin, env);
     }
 
     const id = cleanStr(body.id, 80);

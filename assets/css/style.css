@@ -2581,6 +2581,180 @@ a.admin-tab:hover { color: var(--text); border-color: var(--line-strong); }
 .stat-empty { font-size: 13.5px; line-height: 1.45; color: var(--muted); }
 .stats-note { font-size: 12.5px; line-height: 1.5; color: var(--muted); padding: 2px 4px 0; text-wrap: pretty; }
 
+/* ---------- Акции и сезонные предложения (витрина) ---------- */
+.offers { margin-top: 2px; }
+.offers-head { padding: 0 var(--pad) 4px; }
+.offers-title {
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--text);
+  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.45);
+}
+.offers-row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 7px var(--pad) 5px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.offers-row::-webkit-scrollbar { display: none; }
+.offer-card {
+  flex: none;
+  width: 258px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--card-bg);
+  border: 1px solid rgba(242, 226, 202, 0.12);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+}
+.offer-card--seasonal { border-color: rgba(184, 157, 130, 0.32); }
+.offer-card--promo { border-color: rgba(107, 147, 168, 0.3); }
+.offer-img { width: 100%; height: 104px; object-fit: cover; }
+.offer-body { padding: 11px 13px 13px; display: flex; flex-direction: column; gap: 5px; }
+.offer-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.offer-kind {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.offer-card--seasonal .offer-kind { color: #e0c3a4; }
+.offer-card--promo .offer-kind { color: #a9c6d6; }
+.offer-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--cream-bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.offer-title {
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.12;
+  color: var(--cream-hi);
+  text-wrap: balance;
+}
+.offer-sub { font-size: 13px; line-height: 1.4; color: var(--text-soft); }
+.offer-desc { font-size: 12.5px; line-height: 1.42; color: var(--muted); text-wrap: pretty; }
+.offer-prices { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
+.offer-price { font-family: var(--sans); font-size: 18px; font-weight: 700; color: var(--cream-hi); font-variant-numeric: tabular-nums; }
+.offer-old { font-size: 12.5px; color: var(--muted); text-decoration: line-through; }
+
+/* ---------- Панель управления владельца ---------- */
+.admin-tabs { gap: 5px; }
+.admin-tab { padding: 0 6px; font-size: 12.5px; gap: 5px; }
+.admin-tab svg { width: 14px; height: 14px; }
+.manage-section { display: flex; flex-direction: column; gap: 10px; }
+.manage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.manage-title {
+  font-family: var(--serif);
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--cream-hi);
+  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
+}
+.manage-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--cream-bg);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 245, 228, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 6px 14px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+.manage-add svg { width: 15px; height: 15px; }
+.manage-add:active { transform: scale(0.97); }
+.manage-list { display: flex; flex-direction: column; gap: 8px; }
+.manage-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #29241d 0%, #1e1a15 60%, #191510 100%);
+  border: 1px solid rgba(242, 226, 202, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 243, 224, 0.07), 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+.manage-card.is-hidden { opacity: 0.62; }
+.manage-thumb {
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 1px solid rgba(244, 228, 204, 0.14);
+  background: #17140f;
+}
+.manage-thumb--empty { display: grid; place-items: center; color: var(--cream); }
+.manage-thumb--empty svg { width: 22px; height: 22px; }
+.manage-info { min-width: 0; flex: 1 1 auto; }
+.manage-name { font-size: 14.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-meta { margin-top: 2px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-actions { display: flex; gap: 5px; flex: none; }
+.manage-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(66, 56, 44, 0.55) 0%, rgba(28, 23, 18, 0.7) 100%);
+  border: 1px solid rgba(242, 226, 202, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 225, 0.09);
+  color: var(--cream-hi);
+}
+.manage-icon-btn svg { width: 17px; height: 17px; }
+.manage-icon-btn:active { transform: scale(0.94); }
+.manage-icon-btn--danger { color: var(--danger); border-color: rgba(224, 160, 144, 0.25); }
+.field select {
+  height: 50px;
+  width: 100%;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(180deg, #14110d 0%, #1b1712 100%);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+.field select:focus { border-color: rgba(240, 220, 192, 0.55); box-shadow: 0 0 0 3px rgba(232, 220, 200, 0.12); }
+.field-row { display: flex; gap: 10px; }
+.field-row .field { flex: 1 1 0; min-width: 0; }
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 2px 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.check-row input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: #e4d4bc; }
+
 /* ---------- Адаптив ---------- */
 @media (max-width: 360px) {
   :root { --pad: 16px; }

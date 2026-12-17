@@ -156,6 +156,48 @@ await test('admin-state: returns orders + surveys only with valid token', async 
   assert.equal(r.data.reviews, undefined);
 });
 
+await test('catalog: public read, admin-only save, offer date/active filtering, sanitization', async () => {
+  const before = await call('POST', '/api', { action: 'catalog' });
+  assert.equal(before.res.status, 200);
+  assert.deepEqual(before.data.catalog, { menu: [], offers: [] });
+
+  const noAuth = await call('POST', '/api', { action: 'admin-save-content', menu: [], offers: [] }, { ip: '10.0.0.12' });
+  assert.equal(noAuth.res.status, 401);
+
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const menu = [
+    { id: 'latte', name: 'Латте', desc: 'Кофе', cat: 'coffee', price: 350, img: 'latte', hidden: false },
+    { id: 'custom-1', name: 'Сезонный раф', desc: 'Новинка', cat: 'coffee', price: 390, img: 'cappuccino', hidden: false },
+    { id: 'evil', name: 'X', desc: '', cat: 'hacked', price: 'abc', img: 'https://evil/x.png', hidden: false }
+  ];
+  const offers = [
+    { id: 'promo-1', type: 'promo', title: 'Скидка 20%', subtitle: 'На всё меню', badge: '-20%', active: true, image: 'latte' },
+    { id: 'promo-off', type: 'promo', title: 'Выключена', active: false },
+    { id: 'promo-future', type: 'seasonal', title: 'Будущая', active: true, startsAt: '2099-01-01' },
+    { id: 'promo-old', type: 'promo', title: 'Старая', active: true, endsAt: '2000-01-01' }
+  ];
+  const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers }, auth);
+  assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.catalog.menu.length, 3);
+  const evil = saved.data.catalog.menu.find((m) => m.id === 'evil');
+  assert.equal(evil.cat, 'drinks');
+  assert.equal(evil.price, 0);
+  assert.equal(evil.img, 'latte');
+  assert.equal(saved.data.catalog.offers.length, 4);
+
+  const pub = await call('POST', '/api', { action: 'catalog' });
+  assert.equal(pub.res.status, 200);
+  assert.equal(pub.data.catalog.menu.length, 3);
+  assert.deepEqual(pub.data.catalog.offers.map((o) => o.id), ['promo-1']);
+
+  const admin = await call('POST', '/api', { action: 'admin-state' }, auth);
+  assert.equal(admin.data.catalog.offers.length, 4);
+  assert.equal(admin.data.catalog.menu.find((m) => m.id === 'latte').price, 350);
+
+  const bad = await call('POST', '/api', { action: 'admin-save-content', menu: [], offers: [] }, auth);
+  assert.equal(bad.res.status, 400);
+});
+
 await test('status: admin-only, validates whitelist, customer sees new status', async () => {
   const noAuth = await call('POST', '/api', { action: 'status', id: createdOrder.id, status: 'done' }, { ip: '10.0.0.8' });
   assert.equal(noAuth.res.status, 401);

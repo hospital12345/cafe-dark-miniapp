@@ -114,7 +114,7 @@ window.CAFE = (function () {
     return null;
   }
   function itemsByCategory(id) {
-    return D.items.filter(function (it) { return it.cat === id; });
+    return D.items.filter(function (it) { return it.cat === id && !it.hidden; });
   }
   return { data: D, getItem: getItem, getCategory: getCategory, itemsByCategory: itemsByCategory };
 })();
