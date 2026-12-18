@@ -82,12 +82,12 @@
 
   var LS = {
     cart: 'cafe_dark_cart_v1',
-    orders: 'cafe_dark_orders_v1',
-    seq: 'cafe_dark_seq_v1',
+    orders: 'cafe_dark_orders_v2',
+    seq: 'cafe_dark_seq_v2',
     prefs: 'cafe_dark_prefs_v1',
     user: 'cafe_dark_user_v1',
     pickup: 'cafe_dark_pickup_v1',
-    surveys: 'cafe_dark_surveys_v1',
+    surveys: 'cafe_dark_surveys_v2',
     adminSound: 'cafe_dark_admin_sound_v2',
     catalog: 'cafe_dark_catalog_v1',
     apiUrl: 'cafe_dark_api_url_v2'
