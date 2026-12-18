@@ -11,7 +11,7 @@
   <!-- CSP: скрипты и стили только свои (инлайн-стили нужны для анимаций),
        сеть — свой API на workers.dev (если домен другой — добавьте его в connect-src),
        фреймы — только Яндекс Карты. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cafe-orders-api.vercel.app https://*.workers.dev; font-src 'self'; connect-src 'self' https://*.vercel.app https://*.workers.dev; frame-src https://yandex.ru https://*.yandex.ru; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://functions.yandexcloud.net https://cafe-orders-api.vercel.app https://*.workers.dev; font-src 'self'; connect-src 'self' https://functions.yandexcloud.net https://*.vercel.app https://*.workers.dev; frame-src https://yandex.ru https://*.yandex.ru; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>Кофе и десерты</title>
   <link rel="icon" href="assets/img/favicon.png" type="image/png">
   <link rel="preload" href="assets/img/logo.webp" as="image" type="image/webp">

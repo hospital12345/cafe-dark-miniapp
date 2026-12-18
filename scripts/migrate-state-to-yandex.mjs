@@ -28,7 +28,7 @@ if (!PIN) {
 let stateCfg = {};
 const stateFile = path.join(root, 'server', 'yandex', '.deploy-state.json');
 if (fs.existsSync(stateFile)) {
-  stateCfg = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  stateCfg = JSON.parse(fs.readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, ''));
 }
 const kv = createKv({
   bucket: stateCfg.bucket || process.env.YC_BUCKET,

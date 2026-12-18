@@ -19,7 +19,7 @@ param(
   [switch]$ForceNewKey
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $stateFile = Join-Path $root 'server\yandex\.deploy-state.json'
 
@@ -43,7 +43,14 @@ if (-not $YcPath -or -not (Test-Path $YcPath)) {
 function Invoke-Yc {
   param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Args2)
   $out = & $YcPath @Args2 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { throw "yc $($Args2 -join ' ') завершился с ошибкой:`n$out" }
+  if ($LASTEXITCODE -ne 0) {
+    $cmdName = ($Args2 | Select-Object -First 3) -join ' '
+    $safeOut = $out
+    if ($env:CAFE_SESSION_SECRET) { $safeOut = $safeOut.Replace($env:CAFE_SESSION_SECRET, '***') }
+    $safeOut = $safeOut -replace 'YC_SECRET_ACCESS_KEY=[^,\s]+', 'YC_SECRET_ACCESS_KEY=***'
+    $safeOut = $safeOut -replace 'SESSION_SECRET=[^,\s]+', 'SESSION_SECRET=***'
+    throw "yc $cmdName завершился с ошибкой:`n$safeOut"
+  }
   return $out
 }
 
@@ -110,7 +117,7 @@ if ($ForceNewKey -or -not $accessKeyId -or -not $secretAccessKey) {
   $akOut = Invoke-Yc iam access-key create --service-account-name $saName --format json
   $ak = $akOut | ConvertFrom-Json
   $accessKeyId = $ak.access_key.key_id
-  $secretAccessKey = $ak.access_key.secret
+  $secretAccessKey = $ak.secret
 }
 
 # --- Функция ---
@@ -134,7 +141,14 @@ New-Item -ItemType Directory -Force -Path (Join-Path $buildDir 'lib') | Out-Null
 Copy-Item (Join-Path $root 'server\yandex\index.js') (Join-Path $buildDir 'index.js') -Force
 Copy-Item (Join-Path $root 'server\yandex\lib\s3-kv.js') (Join-Path $buildDir 'lib\s3-kv.js') -Force
 Copy-Item (Join-Path $root 'server\orders-worker.js') (Join-Path $buildDir 'lib\orders-worker.mjs') -Force
-Compress-Archive -Path (Join-Path $buildDir '*') -DestinationPath $zipPath -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
+try {
+  foreach ($f in Get-ChildItem $buildDir -Recurse -File) {
+    $rel = $f.FullName.Substring($buildDir.Length + 1).Replace('\', '/')
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel) | Out-Null
+  }
+} finally { $zip.Dispose() }
 
 # --- Версия функции ---
 $envString = @(

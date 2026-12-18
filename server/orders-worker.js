@@ -224,7 +224,7 @@ function sanitizeOptions(raw) {
 function isAllowedImageValue(v) {
   if (typeof v !== 'string') return false;
   if (MENU_IMAGES.indexOf(v) >= 0) return true;
-  return /^https:\/\/[a-z0-9.-]+\/api\/image\?id=img-[a-z0-9]+$/.test(v) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api\/image\?id=img-[a-z0-9]+$/.test(v);
+  return /^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9_\/-]+)?\?id=img-[a-z0-9]+$/i.test(v) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api\/image\?id=img-[a-z0-9]+$/i.test(v);
 }
 function staticOptionsToGroups(optsObj) {
   return Object.keys(optsObj || {}).map(function (gid) {

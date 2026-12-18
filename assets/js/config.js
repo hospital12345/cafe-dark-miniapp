@@ -28,14 +28,13 @@ window.CAFE_CONFIG = {
   /* Необязательно: вебхук для ответов на опрос (POST JSON) */
   surveyWebhookUrl: '',
 
-  /* Адрес общего API. Основной — напрямую Cloudflare Worker (быстрый отклик,
-     данные в Cloudflare KV). Резервный — стабильный домен Vercel, который
-     проксирует запросы в тот же Worker (если workers.dev недоступен).
-     Клиент сам переключится на резервный адрес при недоступности основного.
+  /* Адрес общего API — Yandex Cloud Functions (Node.js 22) + Yandex Object Storage.
+     Быстрый и стабильный доступ из РФ; резервный адрес не используется, чтобы
+     не было расхождений данных между хранилищами.
      Код кассира и сессия проверяются на сервере (ADMIN_PIN/CASHIER_PIN и
      SESSION_SECRET), в клиенте они не хранятся. Пусто — приложение работает локально. */
-  ordersApiUrl: 'https://cafe-orders.cafe-dark-miniapp.workers.dev/api',
-  ordersApiFallbackUrl: 'https://cafe-orders-api.vercel.app/api',
+  ordersApiUrl: 'https://functions.yandexcloud.net/d4esniuel68es0dddbp0',
+  ordersApiFallbackUrl: '',
 
   /* Только для локального режима (когда ordersApiUrl пуст): SHA-256 от кода входа
      в панель кассира. По умолчанию это хэш от '2468' — поменяйте на свой!

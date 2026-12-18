@@ -339,7 +339,7 @@
   function isPresetImage(v) { return MENU_IMAGES.indexOf(v) >= 0; }
   function isCustomImageUrl(v) {
     return typeof v === 'string' && (
-      /^https:\/\/[a-z0-9.-]+\/api\/image\?id=img-[a-z0-9]+$/i.test(v) ||
+      /^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9_\/-]+)?\?id=img-[a-z0-9]+$/i.test(v) ||
       /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api\/image\?id=img-[a-z0-9]+$/i.test(v) ||
       /^data:image\/(?:jpeg|png|webp);base64,/i.test(v)
     );
@@ -604,9 +604,9 @@
      ещё не ответил; побеждает первый успешный ответ. */
   var SEQUENTIAL_ACTIONS = { 'create': 1, 'survey': 1 };
   function apiHeaders(opts) {
-    var headers = { 'Content-Type': 'application/json' };
-    if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
-    return headers;
+    // Заголовок Authorization не отправляем: Yandex Cloud Functions перехватывает
+    // его для своей IAM-авторизации и отвечает 403. Токен передаём в теле (_auth).
+    return { 'Content-Type': 'application/json' };
   }
   /* Токен дублируем в теле запроса (_auth): Yandex Cloud Functions вырезает
      заголовок Authorization из входящих HTTPS-запросов. */

@@ -51,7 +51,7 @@
 - Снизу — «клавиатура» чата: фильтры «Активные / Новые / Готовятся / Готовы / Все» со счётчиками, кнопка звука (колокольчик) и кнопка обновления. Сверху — поиск по номеру (можно без буквы и дефиса: `c001`, `001`), имени или телефону и сводка за день. Вкладка **«Статистика»** показывает сводные цифры по опросу.
 - **Динамические объявления заказов:** при подключённом API панель сама опрашивает сервер каждые 4 секунды (и сразу при возврате на вкладку), новые заказы появляются без кнопки «Обновить». При новом заказе показывается всплывающее сообщение, играет звуковой сигнал и голосом произносится «Новый заказ C-001» (Web Speech API, `ru-RU`); вибрация — где поддерживается. Кнопка с колокольчиком включает/выключает звук и голос (состояние хранится в `localStorage`). У гостя в «Моих заказах» статусы тоже опрашиваются автоматически каждые 8 секунд, пока экран открыт.
 - Когда кассир меняет статус в локальном режиме в одной вкладке браузера, «Мои заказы» у гостя в другой вкладке **обновляются сразу** (событие `storage`). В режиме API гость при открытии «Моих заказов» запрашивает статусы только своих заказов по паре `id + код` (`action: 'statuses'`) — без чужих персональных данных.
-- **Важно про разные устройства:** без общего API заказы, анкеты и правки меню живут в `localStorage` конкретного браузера. Чтобы заказы с телефонов гостей прилетали в панель кассира на другом устройстве, нужен общий backend. Сейчас в `config.js` основной адрес — прямой **Cloudflare Worker** `https://cafe-orders.cafe-dark-miniapp.workers.dev/api` (`server/orders-worker.js`, хранилище Cloudflare KV): он отвечает быстрее всего. Резервный адрес — стабильный домен **Vercel** `https://cafe-orders-api.vercel.app/api`: функции Vercel (`api/index.js`, `api/image.js` в `server/vercel/`) проксируют запросы в тот же Worker. Клиент пробует основной адрес с коротким таймаутом (4,5 с) и сам переключается на резервный, запоминая рабочий адрес в `localStorage`.
+- **Важно про разные устройства:** без общего API заказы, анкеты и правки меню живут в `localStorage` конкретного браузера. Чтобы заказы с телефонов гостей прилетали в панель кассира на другом устройстве, нужен общий backend. Сейчас API работает в **Yandex Cloud Functions** (Node.js 22, `server/yandex/`): функция `https://functions.yandexcloud.net/d4esniuel68es0dddbp0` принимает те же POST-действия, что и `server/orders-worker.js`, а данные (заказы, анкеты, каталог, `seq` и загруженные картинки) хранит в приватном бакете **Yandex Object Storage** (`YC_BUCKET`, доступ по статическому ключу сервисного аккаунта). Токен сотрудника передаётся в теле запроса (`_auth`), потому что Yandex вырезает заголовок `Authorization`. Деплой: `scripts/deploy-yandex.ps1`, перенос состояния: `scripts/migrate-state-to-yandex.mjs`. Старые Cloudflare Worker/Vercel-прокси остаются в репозитории как резерв, но в `config.js` не прописаны, чтобы не было расхождений данных.
   - Публичные действия API: `POST {action:'create'}` (сервер сам считает цены по меню, номер, код и статус `new`), `POST {action:'survey'}`, `POST {action:'statuses'}`, `POST {action:'catalog'}`.
   - Для кассира: `POST {action:'admin-login'}`, `POST {action:'admin-state'}`, `POST {action:'status'}` — с Bearer-токеном; `admin-save-content` и `admin-upload-image` — только владелец. Загрузка фото хранится в KV, выдаётся по `GET /api/image?id=img-…`.
   - Встроены лимиты по IP (в памяти изолята воркера, без записей в KV): заказы 5/2 мин, анкеты 2/15 мин, вход 5/5 мин и др.; лимит размера тела 16 КБ; CORS только для прод-хостов VK, GitHub Pages и localhost (дополнительные Origin — через `ALLOWED_ORIGINS`).
@@ -150,7 +150,8 @@ npm run test:worker    # тесты Cloudflare Worker: цены, валидац�
 |---|---|
 | Название, адрес, телефон, VK, часы, карта, ссылки/ID Яндекс Карт, вебхуки, `ordersApiUrl`, локальный `adminPinHash` | `assets/js/config.js` |
 | Общий API для заказов, анкет и каталога (Cloudflare Worker + KV), роли, серверная авторизация и лимиты | `server/orders-worker.js` |
-| Прокси Vercel → Cloudflare Worker (стабильный домен `cafe-orders-api.vercel.app`) | `server/vercel/` (`api/index.js`, `api/image.js`, `lib/proxy.js`) |
+| Yandex Cloud Functions + Object Storage (основной API), деплой и перенос данных | `server/yandex/`, `scripts/deploy-yandex.ps1`, `scripts/migrate-state-to-yandex.mjs` |
+| Прокси Vercel → Cloudflare Worker (старый резервный вариант) | `server/vercel/` (`api/index.js`, `api/image.js`, `lib/proxy.js`) |
 | Сборка чистого `dist/` для VK-хостинга | `scripts/build-dist.mjs` |
 | Тесты Worker (мок KV, без деплоя) | `scripts/test-worker.mjs` |
 | Меню, цены, описания, категории, фото позиций | `assets/js/data.js` |
@@ -180,12 +181,15 @@ assets/
   js/app.js         экраны и логика
   js/vk-bridge.min.js
 server/
-  orders-worker.js  общий API для заказов, анкет и каталога (Cloudflare Worker + KV)
-  vercel/           прокси для Vercel: api/index.js, api/image.js, lib/proxy.js, package.json
+  orders-worker.js  ядро API для заказов, анкет и каталога (общее для Yandex/Cloudflare)
+  yandex/           Yandex Cloud Functions: index.js, lib/s3-kv.js (Object Storage)
+  vercel/           прокси для Vercel (резерв): api/index.js, api/image.js, lib/proxy.js
 scripts/
   build-dist.mjs    сборка чистого dist/ для VK-хостинга
   test-worker.mjs   локальные тесты Worker (мок KV)
   deploy-vk.ps1     деплой на хостинг VK Mini Apps
+  deploy-yandex.ps1 деплой API в Yandex Cloud Functions + Object Storage
+  migrate-state-to-yandex.mjs  перенос заказов/каталога в Yandex Object Storage
 package-lock.json   зафиксированные версии зависимостей деплоя
 SECURITY-AUDIT-2026-12-16.md  отчёт аудита и исправлений
 ```
