@@ -313,7 +313,7 @@ await test('drinks options: coffee volume, milkshake flavor+topping, tea volume+
   assert.equal(r.data.order.total, 849);
 });
 
-await test('promo 3=2: every third burger cheapest is free, server-calculated discount', async () => {
+await test('promo 3=2: every third burger makes Chickenburger free, server-calculated discount', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
     { id: 'burger-beef', name: 'Бургер с мраморной говядиной большой', cat: 'burgers', price: 350, img: 'burger-beef', hidden: false, options: [] },
@@ -329,10 +329,10 @@ await test('promo 3=2: every third burger cheapest is free, server-calculated di
     ] }
   }, { ip: '10.0.0.20' });
   assert.equal(r1.res.status, 200, JSON.stringify(r1.data));
-  // 350*2 + 300 + 120 = 1120; cheapest burger 300 free
+  // 350*2 + 300 + 120 = 1120; Chickenburger (100) free per each 3 burgers
   assert.equal(r1.data.order.subtotal, 1120);
-  assert.equal(r1.data.order.discount, 300);
-  assert.equal(r1.data.order.total, 820);
+  assert.equal(r1.data.order.discount, 100);
+  assert.equal(r1.data.order.total, 1020);
   assert.equal(r1.data.order.promo, '3=2');
   const r2 = await call('POST', '/api', {
     action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'chickenburger', qty: 3 }] }

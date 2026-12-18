@@ -443,7 +443,7 @@ function vkOrderText(order) {
   (order.items || []).forEach(function (it) {
     lines.push('• ' + it.name + (it.opts ? ' (' + it.opts + ')' : '') + ' ×' + it.qty);
   });
-  if (order.discount > 0) lines.push('Скидка 3=2: −' + order.discount + ' ₽');
+  if (order.discount > 0) lines.push('Скидка 3=2 (Чикенбургер бесплатно): −' + order.discount + ' ₽');
   if (order.pickup && order.pickup.label) lines.push('Самовывоз: ' + order.pickup.label);
   if (order.name) lines.push('Гость: ' + order.name + (order.phone ? ', ' + order.phone : ''));
   return lines.join('\n');
@@ -533,16 +533,15 @@ async function handlePost(body, request, env, origin, nowMs) {
       items.push({ id: priced.id, name: priced.name, opts: priced.opts, qty: priced.qty, price: priced.price, sum: priced.sum });
     }
     const subtotal = items.reduce(function (sum, it) { return sum + it.sum; }, 0);
-    // Акция «3=2»: за каждые 3 бургера самый дешёвый из них бесплатно
-    const burgerPrices = [];
+    // Акция «3=2»: за каждые 3 бургера третий — Чикенбургер — бесплатно
+    let burgerCount = 0;
     items.forEach(function (it) {
-      if (!isBurgerItem(it.id, state.catalog.menu)) return;
-      for (let k = 0; k < it.qty; k++) burgerPrices.push(it.price);
+      if (isBurgerItem(it.id, state.catalog.menu)) burgerCount += it.qty;
     });
-    burgerPrices.sort(function (a, b) { return a - b; });
-    const freeBurgers = Math.floor(burgerPrices.length / 3);
-    let discount = 0;
-    for (let i = 0; i < freeBurgers; i++) discount += burgerPrices[i];
+    const freeBurgers = Math.floor(burgerCount / 3);
+    const chicken = resolveMenuItem('chickenburger', state.catalog.menu);
+    const chickenPrice = chicken && chicken.price ? chicken.price : 100;
+    const discount = freeBurgers * chickenPrice;
     const total = Math.max(0, subtotal - discount);
     const pickup = pickupInfo(src.pickup, nowMs);
     const today = dateKey(moscowParts(nowMs));

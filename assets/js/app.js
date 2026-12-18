@@ -99,11 +99,36 @@
   var dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
   var timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
+  /* ---------- сессия сотрудника (хранится 12 часов, переживает закрытие сайта) ---------- */
+  var ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
+  var ADMIN_SESSION_KEYS = ['cafe_admin_ok', 'cafe_admin_role', 'cafe_admin_token', 'cafe_admin_exp'];
+  function adminSessionClear() {
+    try {
+      ADMIN_SESSION_KEYS.forEach(function (k) {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+      });
+    } catch (e) {}
+  }
+  function adminSessionSave(token, role, expiresInSec) {
+    try {
+      var ttl = Number(expiresInSec) > 0 ? Number(expiresInSec) * 1000 : ADMIN_SESSION_MS;
+      // сервер выдаёт токен на 12 часов; ограничиваем срок хранения тем же лимитом
+      var exp = Date.now() + Math.min(ttl, ADMIN_SESSION_MS);
+      localStorage.setItem('cafe_admin_ok', '1');
+      localStorage.setItem('cafe_admin_role', role);
+      localStorage.setItem('cafe_admin_exp', String(exp));
+      if (token && CFG.ordersApiUrl) localStorage.setItem('cafe_admin_token', token);
+      else localStorage.removeItem('cafe_admin_token');
+      ADMIN_SESSION_KEYS.forEach(function (k) { try { sessionStorage.removeItem(k); } catch (e2) {} });
+    } catch (e) {}
+  }
+
   /* ---------- состояние ---------- */
   var state = {
     cart: loadJSON(LS.cart, []),
     orders: loadJSON(LS.orders, []),
-    prefs: Object.assign({ news: true, ordersReady: true }, loadJSON(LS.prefs, {})),
+    prefs: { news: true, ordersReady: true },
     user: loadJSON(LS.user, null),
     pickup: normalizePickup(loadJSON(LS.pickup, { mode: 'asap', slot: '' })),
     inVK: false,
@@ -144,12 +169,26 @@
   };
 
   try {
-    state.adminToken = sessionStorage.getItem('cafe_admin_token') || '';
-    state.adminRole = sessionStorage.getItem('cafe_admin_role') || '';
-    if (CFG.ordersApiUrl) state.adminAuthed = !!(state.adminToken && (state.adminRole === 'admin' || state.adminRole === 'cashier'));
-    else {
-      state.adminAuthed = sessionStorage.getItem('cafe_admin_ok') === '1' && !!CFG.adminPinHash;
-      if (state.adminAuthed) state.adminRole = 'admin';
+    // Основное хранилище — localStorage с меткой времени; старую сессию из sessionStorage
+    // (до обновления) один раз переносим туда же, чтобы не разлогинивать сотрудников.
+    var legacyToken = sessionStorage.getItem('cafe_admin_token') || '';
+    var legacyRole = sessionStorage.getItem('cafe_admin_role') || '';
+    var legacyOk = sessionStorage.getItem('cafe_admin_ok') === '1';
+    if ((legacyToken || legacyOk) && !localStorage.getItem('cafe_admin_exp')) {
+      adminSessionSave(legacyToken, legacyRole === 'cashier' ? 'cashier' : 'admin', 0);
+    }
+    var sessionExp = Number(localStorage.getItem('cafe_admin_exp') || 0);
+    if (localStorage.getItem('cafe_admin_ok') === '1' || localStorage.getItem('cafe_admin_token')) {
+      if (!sessionExp || sessionExp <= Date.now()) adminSessionClear();
+    }
+    if (sessionExp > Date.now()) {
+      state.adminToken = localStorage.getItem('cafe_admin_token') || '';
+      state.adminRole = localStorage.getItem('cafe_admin_role') || '';
+      if (CFG.ordersApiUrl) state.adminAuthed = !!(state.adminToken && (state.adminRole === 'admin' || state.adminRole === 'cashier'));
+      else {
+        state.adminAuthed = localStorage.getItem('cafe_admin_ok') === '1' && !!CFG.adminPinHash;
+        if (state.adminAuthed) state.adminRole = 'admin';
+      }
     }
   } catch (e) {
     state.adminAuthed = false;
@@ -1018,11 +1057,7 @@
     state.adminPendingStatus = {};
     stopNewOrderRing();
     stopPolling();
-    try {
-      sessionStorage.removeItem('cafe_admin_token');
-      sessionStorage.removeItem('cafe_admin_role');
-      sessionStorage.removeItem('cafe_admin_ok');
-    } catch (e) {}
+    adminSessionClear();
     if (state.route.name === 'admin' || state.route.name === 'admin-stats' || state.route.name === 'admin-surveys' || state.route.name === 'admin-manage') {
       if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
       try { toastEl.classList.remove('is-visible'); } catch (e) {}
@@ -1124,6 +1159,7 @@
       loadCustomerStatuses();
       startPolling('orders');
     } else if (name === 'admin') {
+      vkAllowMessages();
       if (apiConfigured()) {
         if (state.adminToken) {
           loadAdminState();
@@ -1303,15 +1339,17 @@
   function totals() {
     var lines = cartLines();
     var subtotal = 0;
-    var burgerPrices = [];
+    var burgerCount = 0;
     lines.forEach(function (l) {
       subtotal += l.sum;
-      if (l.item && l.item.cat === 'burgers') {
-        for (var k = 0; k < l.qty; k++) burgerPrices.push(l.price);
-      }
+      if (l.item && l.item.cat === 'burgers') burgerCount += l.qty;
     });
-    var discount = promoDiscountForPrices(burgerPrices);
-    return { lines: lines, subtotal: subtotal, discount: discount, total: Math.max(0, subtotal - discount), freeBurgers: Math.floor(burgerPrices.length / 3) };
+    // Акция 3=2: за каждые 3 бургера третий — Чикенбургер — бесплатно
+    var chicken = CAFE.getItem('chickenburger');
+    var chickenPrice = chicken && chicken.price ? chicken.price : 100;
+    var freeBurgers = Math.floor(burgerCount / 3);
+    var discount = freeBurgers * chickenPrice;
+    return { lines: lines, subtotal: subtotal, discount: discount, total: Math.max(0, subtotal - discount), freeBurgers: freeBurgers };
   }
   function addToCart(id, qty, opts) {
     var item = CAFE.getItem(id);
@@ -1488,6 +1526,24 @@
   }
 
   /* ---------- VK Bridge ---------- */
+  /* Принудительно запрашиваем VK-разрешения: уведомления приложения — сразу,
+     сообщения сообщества — при входе в панель сотрудников. */
+  function vkAllowNotifications() {
+    if (!window.vkBridge || !state.inVK) return;
+    try {
+      var p = window.vkBridge.send('VKWebAppAllowNotifications');
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+  function vkAllowMessages() {
+    if (!window.vkBridge || !state.inVK || !CFG.vkGroupId) return;
+    var gid = parseInt(CFG.vkGroupId, 10);
+    if (!gid) return;
+    try {
+      var p = window.vkBridge.send('VKWebAppAllowMessagesFromGroup', { group_id: gid });
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
   async function initVK() {
     if (!window.vkBridge) return;
     try {
@@ -1497,6 +1553,8 @@
       state.inVK = false;
       return;
     }
+    vkAllowNotifications();
+    if (state.route.name === 'admin') vkAllowMessages();
     // Переход по ссылке vk.com/app54970587#admin=1 из VK-сообщения: параметры после #
     // ВК передаёт в launch-параметре hash — открываем сразу панель сотрудников.
     if (state.route.name === 'home' || !state.route.name) {
@@ -1693,7 +1751,9 @@
     pick.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; });
     var prices = pick.map(function (id) { var b = CAFE.getItem(id); return b ? b.price : 0; });
     var subtotal = prices.reduce(function (sum, p) { return sum + p; }, 0);
-    var discount = pick.length === 3 ? Math.min.apply(null, prices) : 0;
+    var chickenItem = CAFE.getItem('chickenburger');
+    var chickenPrice = chickenItem && chickenItem.price ? chickenItem.price : 100;
+    var discount = pick.length === 3 ? chickenPrice : 0;
     var total = Math.max(0, subtotal - discount);
     var full = pick.length >= 3;
     var buttons = burgers.map(function (b) {
@@ -1719,15 +1779,15 @@
       summary = '<div class="promo-summary">' +
         '<div class="promo-sum-row"><span>Сумма</span><span>' + esc(money(subtotal)) + '</span></div>' +
         (discount > 0
-          ? '<div class="promo-sum-row promo-sum-row--discount"><span>Скидка 3=2 (третий бесплатно)</span><span>−' + esc(money(discount)) + '</span></div>' +
+          ? '<div class="promo-sum-row promo-sum-row--discount"><span>Скидка 3=2 (Чикенбургер бесплатно)</span><span>−' + esc(money(discount)) + '</span></div>' +
             '<div class="promo-sum-row promo-sum-row--total"><span>Итого</span><strong>' + esc(money(total)) + '</strong></div>'
-          : '<div class="promo-hint">Добавьте ещё ' + (3 - pick.length) + ' ' + plural(3 - pick.length, 'бургер', 'бургера', 'бургеров') + ' — и самый дешёвый станет бесплатным.</div>') +
+          : '<div class="promo-hint">Добавьте ещё ' + (3 - pick.length) + ' ' + plural(3 - pick.length, 'бургер', 'бургера', 'бургеров') + ' — третий Чикенбургер бесплатно.</div>') +
       '</div>';
     } else {
-      summary = '<p class="promo-hint">Нажмите на три бургера — самый дешёвый из них мы сделаем бесплатным.</p>';
+      summary = '<p class="promo-hint">Нажмите на три бургера — третий Чикенбургер бесплатно.</p>';
     }
     openSheet(
-      sheetHeader('Акция 3=2', 'Любые 3 бургера — третий (самый дешёвый) бесплатно') +
+      sheetHeader('Акция 3=2', 'Любые 3 бургера — третий Чикенбургер бесплатно') +
       '<div class="promo-sheet">' +
         '<div class="promo-slots" aria-label="Выбранные бургеры">' + slots + '</div>' +
         '<div class="promo-burgers">' + buttons + '</div>' +
@@ -1892,7 +1952,7 @@
           (suggestions.length ? '<div class="cart-upsell">' + upsellHTML('Добавить к заказу', 'популярное дополнение', suggestions) + '</div>' : '') +
           '<div class="cart-foot">' +
             pickupHTML() +
-            (t.discount > 0 ? '<div class="cart-promo-note">Акция 3=2: скидка −' + esc(money(t.discount)) + '</div>' : '') +
+            (t.discount > 0 ? '<div class="cart-promo-note">Акция 3=2: Чикенбургер бесплатно −' + esc(money(t.discount)) + '</div>' : '') +
             '<div class="cart-total">' +
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
@@ -2283,7 +2343,6 @@
               '<button type="button" class="search-clear" data-action="admin-clear-search" aria-label="Очистить поиск"' + (state.adminSearch ? '' : ' hidden') + '>' + icon('close') + '</button>' +
             '</div>' +
             adminSummaryHTML() +
-            (CFG.vkGroupId ? '<button type="button" class="admin-vk-btn" data-action="vk-allow-messages">' + icon('bell') + 'Включить VK-уведомления</button>' : '') +
           '</div>' +
           '<div class="admin-feed" id="admin-feed" aria-live="polite">' + adminFeedHTML(adminFilteredOrders()) + '</div>' +
         '</div>' +
@@ -3455,7 +3514,7 @@
     openSheet(
       sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address) + '<br>Забрать: ' + esc(pickupOrderInfo().sheet)) +
       '<div class="sheet-lines">' + lines +
-        (t.discount > 0 ? '<div class="sheet-line sheet-line--discount"><span>Акция 3=2 (третий бесплатно)</span><span>−' + esc(money(t.discount)) + '</span></div>' : '') +
+        (t.discount > 0 ? '<div class="sheet-line sheet-line--discount"><span>Акция 3=2 (Чикенбургер бесплатно)</span><span>−' + esc(money(t.discount)) + '</span></div>' : '') +
       '</div>' +
       '<div class="sheet-total"><span>Итого</span><strong>' + esc(money(t.total)) + '</strong></div>' +
       '<p class="sheet-note sheet-note--code">После оформления вы получите номер заказа — покажите его на кассе.</p>' +
@@ -3496,7 +3555,7 @@
       }
       haptic('light');
     }
-    function succeed(token, role) {
+    function succeed(token, role, expiresInSec) {
       state.adminToken = token || '';
       state.adminRole = role === 'cashier' ? 'cashier' : 'admin';
       state.adminAuthed = true;
@@ -3507,12 +3566,7 @@
       state.adminDataSig = '';
       state.adminPendingStatus = {};
       unlockAnnouncements();
-      try {
-        sessionStorage.setItem('cafe_admin_ok', '1');
-        sessionStorage.setItem('cafe_admin_role', state.adminRole);
-        if (token) sessionStorage.setItem('cafe_admin_token', token);
-        else sessionStorage.removeItem('cafe_admin_token');
-      } catch (e) {}
+      adminSessionSave(state.adminToken, state.adminRole, expiresInSec);
       if (state.adminRole !== 'admin' && isAdminOnlyRoute(state.route.name)) {
         try { history.replaceState(history.state, '', '#/admin'); } catch (e) { location.hash = '#/admin'; }
         state.route = parseRoute();
@@ -3544,7 +3598,7 @@
         if (!data || !data.token) throw Object.assign(new Error('bad_response'), { code: 'bad_response' });
         err.hidden = true;
         err.classList.remove('is-info');
-        succeed(data.token, data.role === 'cashier' ? 'cashier' : 'admin');
+        succeed(data.token, data.role === 'cashier' ? 'cashier' : 'admin', data.expiresIn);
       }).catch(function (e) {
         fail(apiUserMessage(e, 'Не удалось войти. Попробуйте ещё раз.'));
       });
@@ -4149,10 +4203,14 @@
       case 'toggle-pref': {
         var pref = el.getAttribute('data-pref');
         if (!pref) return;
-        state.prefs[pref] = !state.prefs[pref];
+        // Уведомления всегда включены — выключить нельзя
+        state.prefs[pref] = true;
         saveJSON(LS.prefs, state.prefs);
-        el.setAttribute('aria-checked', state.prefs[pref] ? 'true' : 'false');
+        el.setAttribute('aria-checked', 'true');
+        vkAllowNotifications();
+        vkAllowMessages();
         haptic('light');
+        toast('Уведомления включены');
         break;
       }
       case 'admin-status': {
@@ -4353,20 +4411,6 @@
         if (soundBtn) soundBtn.focus({ preventScroll: true });
         break;
       }
-      case 'vk-allow-messages': {
-        var vkGid = parseInt(CFG.vkGroupId, 10);
-        if (!vkGid) { toast('Не указан ID сообщества ВК'); break; }
-        if (window.vkBridge && window.vkBridge.send) {
-          window.vkBridge.send('VKWebAppAllowMessagesFromGroup', { group_id: vkGid }).then(function (data) {
-            toast(data && data.result ? 'VK-уведомления включены' : 'Разрешение не выдано');
-          }).catch(function () {
-            toast('Разрешите сообщения в сообществе ' + (CFG.vkLabel || 'ВКонтакте'));
-          });
-        } else {
-          toast('Откройте приложение ВКонтакте и нажмите ещё раз');
-        }
-        break;
-      }
       case 'admin-logout': {
         stopNewOrderRing();
         stopPolling();
@@ -4381,11 +4425,7 @@
         state.adminPendingStatus = {};
         state.adminFilter = 'active';
         state.adminSearch = '';
-        try {
-          sessionStorage.removeItem('cafe_admin_ok');
-          sessionStorage.removeItem('cafe_admin_token');
-          sessionStorage.removeItem('cafe_admin_role');
-        } catch (err3) {}
+        adminSessionClear();
         if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
         try { toastEl.classList.remove('is-visible'); } catch (e) {}
         render();

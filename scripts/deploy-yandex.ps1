@@ -77,6 +77,7 @@ if ($AdminPin.Length -lt 6 -or $CashierPin.Length -lt 6) {
   throw 'ADMIN_PIN и CASHIER_PIN должны быть не короче 6 символов.'
 }
 if (-not $SessionSecret) { $SessionSecret = $env:CAFE_SESSION_SECRET }
+if (-not $SessionSecret) { $SessionSecret = StateVal 'sessionSecret' }
 if (-not $SessionSecret) {
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
   $bytes = New-Object byte[] 32
@@ -195,6 +196,7 @@ $stateObj = [ordered]@{
   accessKeyId = $accessKeyId
   secretAccessKey = $secretAccessKey
   region = 'ru-central1'
+  sessionSecret = $SessionSecret
   vkNotifyToken = $vkToken
   vkNotifyIds = $vkIds
   vkGroupId = $vkGroup
