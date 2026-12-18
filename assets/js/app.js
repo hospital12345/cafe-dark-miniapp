@@ -825,19 +825,22 @@
     function ring() {
       if (!adminAudioCtx) return;
       var t0 = adminAudioCtx.currentTime + 0.02;
-      [880, 1174.66, 1567.98].forEach(function (freq, idx) {
-        var osc = adminAudioCtx.createOscillator();
-        var gain = adminAudioCtx.createGain();
-        var start = t0 + idx * 0.16;
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(0.32, start + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
-        osc.connect(gain);
-        gain.connect(adminAudioCtx.destination);
-        osc.start(start);
-        osc.stop(start + 0.5);
+      // приятное восходящее арпеджио E-мажор (как в order.wav)
+      [659.25, 830.61, 987.77, 1318.51].forEach(function (freq, idx) {
+        [1, 1.004].forEach(function (detune) {
+          var osc = adminAudioCtx.createOscillator();
+          var gain = adminAudioCtx.createGain();
+          var start = t0 + idx * 0.14;
+          osc.type = 'sine';
+          osc.frequency.value = freq * detune;
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.exponentialRampToValueAtTime(detune === 1 ? 0.42 : 0.18, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.6);
+          osc.connect(gain);
+          gain.connect(adminAudioCtx.destination);
+          osc.start(start);
+          osc.stop(start + 0.65);
+        });
       });
     }
     try {
@@ -936,9 +939,10 @@
       sessionStorage.removeItem('cafe_admin_ok');
     } catch (e) {}
     if (state.route.name === 'admin' || state.route.name === 'admin-stats' || state.route.name === 'admin-surveys' || state.route.name === 'admin-manage') {
+      if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
+      try { toastEl.classList.remove('is-visible'); } catch (e) {}
       render();
       view.scrollTop = 0;
-      toast('Сессия истекла — войдите заново');
     }
   }
   function adminOrderList() { return apiConfigured() ? state.adminOrders : state.orders; }
@@ -947,8 +951,10 @@
     opts = opts || {};
     if (!apiConfigured() || !state.adminToken) return Promise.resolve();
     if (state.adminLoading) return Promise.resolve();
+    var reqToken = state.adminToken;
     state.adminLoading = true;
     return apiRequest({ action: 'admin-state' }).then(function (data) {
+      if (state.adminToken !== reqToken) return;
       state.adminLoading = false;
       if (!data) return;
       var prev = {};
@@ -978,8 +984,13 @@
       state.adminSurveys = surveys;
       state.adminDataSig = sig;
       if (changed) rerenderKeepScroll(['admin', 'admin-stats', 'admin-surveys', 'admin-manage']);
-      if (fresh.length) announceNewOrders(fresh);
+      // звук и всплывающее объявление — только на экране заказов панели,
+      // не на экране ввода кода, не в статистике/управлении и не в других разделах
+      if (fresh.length && state.route.name === 'admin' && state.adminAuthed && state.adminToken === reqToken && !document.hidden) {
+        announceNewOrders(fresh);
+      }
     }).catch(function (err) {
+      if (state.adminToken !== reqToken) return;
       state.adminLoading = false;
       if (err && (err.status === 401 || err.code === 'unauthorized')) adminSessionExpired();
     });
@@ -4125,9 +4136,10 @@
           sessionStorage.removeItem('cafe_admin_token');
           sessionStorage.removeItem('cafe_admin_role');
         } catch (err3) {}
+        if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
+        try { toastEl.classList.remove('is-visible'); } catch (e) {}
         render();
         view.scrollTop = 0;
-        toast('Вы вышли из панели кассира');
         break;
       }
       default:
