@@ -17,6 +17,8 @@ fs.cpSync(path.join(root, 'assets'), path.join(dist, 'assets'), {
     const rel = path.relative(root, src).replace(/\\/g, '/');
     // исходный коллаж нужен только для подготовки ассетов, в проде он не используется
     if (rel === 'assets/img/incoming' || rel.startsWith('assets/img/incoming/')) return false;
+    // исходник нового логотипа в PNG (в приложении используется logo.webp)
+    if (rel === 'assets/img/logo.png') return false;
     return true;
   }
 });
