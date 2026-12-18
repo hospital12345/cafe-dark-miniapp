@@ -1497,6 +1497,17 @@
       state.inVK = false;
       return;
     }
+    // Переход по ссылке vk.com/app54970587#admin=1 из VK-сообщения: параметры после #
+    // ВК передаёт в launch-параметре hash — открываем сразу панель сотрудников.
+    if (state.route.name === 'home' || !state.route.name) {
+      try {
+        var lp = await window.vkBridge.send('VKWebAppGetLaunchParams');
+        var lh = String(lp && lp.hash || '').replace(/^#/, '');
+        if (lh && (/(?:^|[#&?])admin=1(?:$|&)/.test(lh) || /^(?:\/)?admin(?:\?|$)/.test(lh) || lh === 'admin=1')) {
+          location.hash = '#/admin';
+        }
+      } catch (e) {}
+    }
     if (!state.user) {
       try {
         var info = await window.vkBridge.send('VKWebAppGetUserInfo');
@@ -4642,8 +4653,16 @@
     initialHash = '#/home';
     try {
       var initQuery = new URLSearchParams(location.search);
-      if (initQuery.get('admin') === '1' || initQuery.get('route') === 'admin') initialHash = '#/admin';
-      else if (initQuery.get('route') === 'admin-stats') initialHash = '#/admin-stats';
+      // По прямой ссылке ВК вида vk.com/app54970587#admin=1 символы после # приходят
+      // в параметре hash, а не в location.hash — учитываем оба варианта.
+      var launchRaw = String(initQuery.get('hash') || '').replace(/^#/, '');
+      var launchQuery = null;
+      try { launchQuery = new URLSearchParams(launchRaw); } catch (e2) {}
+      var launchIsAdmin = (launchQuery && (launchQuery.get('admin') === '1' || launchQuery.get('route') === 'admin')) ||
+        /(?:^|[#&?])admin=1(?:$|&)/.test(launchRaw) || /^(?:\/)?admin(?:\?|$)/.test(launchRaw);
+      var launchIsStats = launchQuery && launchQuery.get('route') === 'admin-stats';
+      if (initQuery.get('admin') === '1' || initQuery.get('route') === 'admin' || launchIsAdmin) initialHash = '#/admin';
+      else if (initQuery.get('route') === 'admin-stats' || launchIsStats) initialHash = '#/admin-stats';
     } catch (e) {}
   }
   try {

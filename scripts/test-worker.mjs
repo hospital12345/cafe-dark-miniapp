@@ -372,7 +372,7 @@ await test('vk notifications: new order sends community message to configured st
   const msg = decodeURIComponent(calls[0].body.replace(/\+/g, ' '));
   assert.ok(msg.includes('Новый заказ'));
   assert.ok(msg.includes('Бургер с мраморной говядиной'));
-  assert.ok(msg.includes('https://vk.com/app54970587?admin=1'));
+  assert.ok(msg.includes('https://vk.com/app54970587#admin=1'));
   assert.ok(msg.includes('"type":"open_link"'));
   assert.ok(msg.includes('Открыть панель'));
 });
