@@ -46,12 +46,45 @@ const RATE_LIMITS = {
   'status':        { limit: 120, window: 60 }
 };
 
-const MENU_IMAGES = ['cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
-const MENU_CATS = ['desserts', 'burgers', 'food', 'pizza'];
-const OFFER_IMAGES = ['', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'hero', 'interior'];
+const MENU_IMAGES = ['espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
+const MENU_CATS = ['coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
+const OFFER_IMAGES = [''].concat(MENU_IMAGES, ['hero', 'interior']);
 
 /* ---------- меню и цены (должны совпадать с assets/js/data.js) ---------- */
+function optSize(smallLabel, largeLabel, extra) {
+  return { small: [smallLabel, 0, true], large: [largeLabel, extra] };
+}
+const COFFEE_SIZES = optSize('250 мл', '350 мл', 30);
 const MENU = {
+  'espresso':     { name: 'Эспрессо', price: 129, options: { size: optSize('30 мл', '50 мл', 40) } },
+  'americano':    { name: 'Американо', price: 149, options: { size: COFFEE_SIZES } },
+  'latte':        { name: 'Латте', price: 169, options: { size: COFFEE_SIZES } },
+  'cappuccino':   { name: 'Капучино', price: 169, options: { size: COFFEE_SIZES } },
+  'hotchocolate': { name: 'Горячий шоколад', price: 169, options: { size: COFFEE_SIZES } },
+  'smoothie-mango':      { name: 'Смузи манго', price: 250, options: {} },
+  'smoothie-strawberry': { name: 'Смузи клубника-банан', price: 250, options: {} },
+  'milkshake': {
+    name: 'Молочный коктейль', price: 250,
+    options: {
+      flavor: { plombir: ['Пломбир', 0, true], strawberry: ['Клубника', 0], chocolate: ['Шоколад', 0] },
+      topping: { none: ['Без украшения', 0, true], decor: ['Украсить', 100] }
+    }
+  },
+  'tea-pot': {
+    name: 'Чай в чайнике', price: 200,
+    options: {
+      size: optSize('600 мл', '900 мл', 100),
+      sort: {
+        assam: ['Ассам', 0, true], sigurd: ['Sigurd', 0], mountain: ['Горные травы', 0], thyme: ['Чабрец', 0],
+        mint: ['Марокканская мята', 0], berries: ['Лесные ягоды', 0], taiga: ['Таёжный сбор', 0], dahong: ['Дахун пао', 0]
+      }
+    }
+  },
+  'bubble-taro':    { name: 'Таро', price: 270, options: {} },
+  'bubble-tiffany': { name: 'Тиффани', price: 270, options: {} },
+  'bubble-pink':    { name: 'Розовое печенье', price: 270, options: {} },
+  'bubble-coffee':  { name: 'Кофейный', price: 350, options: {} },
+  'bubble-bounty':  { name: 'Баунти', price: 350, options: {} },
   'cheesecake': { name: 'Чизкейк в ассортименте', price: 150, options: {} },
   'berliner':   { name: 'Берлингер', price: 60, options: {} },
   'donut':      { name: 'Донат в ассортименте', price: 120, options: {} },

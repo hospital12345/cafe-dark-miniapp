@@ -6,11 +6,15 @@
   var CFG = window.CAFE_CONFIG;
   var CAFE = window.CAFE;
   var BASE_MENU = JSON.parse(JSON.stringify(CAFE.data.items));
-  var MENU_IMAGES = ['cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
-  var MENU_CATS = ['desserts', 'burgers', 'food', 'pizza'];
-  var OFFER_IMAGES = ['', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese', 'hero', 'interior'];
-  var CAT_LABELS = { desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
+  var MENU_IMAGES = ['espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
+  var MENU_CATS = ['coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
+  var OFFER_IMAGES = [''].concat(MENU_IMAGES, ['hero', 'interior']);
+  var CAT_LABELS = { coffee: 'Кофе', drinks: 'Напитки', bubble: 'Bubble tea', desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
   var IMAGE_LABELS = {
+    espresso: 'Эспрессо', americano: 'Американо', latte: 'Латте', cappuccino: 'Капучино', hotchocolate: 'Горячий шоколад',
+    'smoothie-mango': 'Смузи манго', 'smoothie-strawberry': 'Смузи клубника-банан', milkshake: 'Молочный коктейль',
+    'tea-pot': 'Чай в чайнике', 'bubble-taro': 'Bubble tea Таро', 'bubble-tiffany': 'Bubble tea Тиффани',
+    'bubble-pink': 'Bubble tea Розовое печенье', 'bubble-coffee': 'Bubble tea Кофейный', 'bubble-bounty': 'Bubble tea Баунти',
     'cheesecake-assorti': 'Чизкейк в ассортименте', berliner: 'Берлингер',
     'donat-assorti': 'Донат в ассортименте', cookie: 'Кукис шоколадный', caesar: 'Салат цезарь',
     pelmeni: 'Пельмени домашние', 'burger-beef': 'Бургер с мраморной говядиной', 'burger-chicken': 'Бургер с курицей',
@@ -24,6 +28,25 @@
     { id: 'size', title: 'Объём', choices: [
       { id: 'small', label: '250 мл', price: 0, default: true },
       { id: 'large', label: '350 мл', price: 60, default: false }
+    ] },
+    { id: 'flavor', title: 'Вкус', choices: [
+      { id: 'plombir', label: 'Пломбир', price: 0, default: true },
+      { id: 'strawberry', label: 'Клубника', price: 0, default: false },
+      { id: 'chocolate', label: 'Шоколад', price: 0, default: false }
+    ] },
+    { id: 'topping', title: 'Украшение', choices: [
+      { id: 'none', label: 'Без украшения', price: 0, default: true },
+      { id: 'decor', label: 'Украсить', price: 100, default: false }
+    ] },
+    { id: 'sort', title: 'Сорт', choices: [
+      { id: 'assam', label: 'Ассам', price: 0, default: true },
+      { id: 'sigurd', label: 'Sigurd', price: 0, default: false },
+      { id: 'mountain', label: 'Горные травы', price: 0, default: false },
+      { id: 'thyme', label: 'Чабрец', price: 0, default: false },
+      { id: 'mint', label: 'Марокканская мята', price: 0, default: false },
+      { id: 'berries', label: 'Лесные ягоды', price: 0, default: false },
+      { id: 'taiga', label: 'Таёжный сбор', price: 0, default: false },
+      { id: 'dahong', label: 'Дахун пао', price: 0, default: false }
     ] },
     { id: 'milk', title: 'Молоко', choices: [
       { id: 'regular', label: 'Обычное', price: 0, default: true },
@@ -1187,7 +1210,7 @@
   }
 
   /* ---------- рекомендации «добавить к заказу» ---------- */
-  var POPULAR_IDS = ['cheesecake', 'berliner', 'donut', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-pepperoni', 'pizza-four-cheese', 'pizza-carbonara', 'pizza-margherita'];
+  var POPULAR_IDS = ['latte', 'cappuccino', 'americano', 'espresso', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake', 'berliner', 'donut', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-pepperoni', 'pizza-four-cheese', 'pizza-carbonara', 'pizza-margherita'];
   function getSuggestions(anchorItem, limit) {
     limit = limit || 4;
     var inCart = {};
@@ -1199,11 +1222,13 @@
     });
     var catOrder;
     if (anchorItem) {
-      catOrder = anchorItem.cat === 'desserts' ? ['food', 'burgers', 'pizza', 'desserts'] : ['desserts', 'food', 'burgers', 'pizza'];
+      catOrder = anchorItem.cat === 'desserts'
+        ? ['coffee', 'drinks', 'bubble', 'food', 'burgers', 'pizza', 'desserts']
+        : ['desserts', 'coffee', 'drinks', 'bubble', 'food', 'burgers', 'pizza'];
     } else if (hasDessert) {
-      catOrder = ['food', 'burgers', 'pizza', 'desserts'];
+      catOrder = ['coffee', 'drinks', 'bubble', 'food', 'burgers', 'pizza', 'desserts'];
     } else {
-      catOrder = ['desserts', 'food', 'burgers', 'pizza'];
+      catOrder = ['desserts', 'coffee', 'drinks', 'bubble', 'food', 'burgers', 'pizza'];
     }
     function rank(it) {
       var idx = POPULAR_IDS.indexOf(it.id);

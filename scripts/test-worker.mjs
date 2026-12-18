@@ -272,6 +272,43 @@ await test('advanced options: custom item with size/milk/syrup priced by server;
   assert.equal(hidden.data.error, 'bad_items');
 });
 
+await test('drinks options: coffee volume, milkshake flavor+topping, tea volume+sort priced by server', async () => {
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const sizeG = (s, l, extra) => ({ id: 'size', title: 'Объём', choices: [{ id: 'small', label: s, price: 0, default: true }, { id: 'large', label: l, price: extra }] });
+  const menu = [
+    { id: 'latte', name: 'Латте', cat: 'coffee', price: 169, img: 'latte', hidden: false, options: [sizeG('250 мл', '350 мл', 30)] },
+    { id: 'milkshake', name: 'Молочный коктейль', cat: 'drinks', price: 250, img: 'milkshake', hidden: false, options: [
+      { id: 'flavor', title: 'Вкус', choices: [{ id: 'plombir', label: 'Пломбир', price: 0, default: true }, { id: 'strawberry', label: 'Клубника', price: 0 }, { id: 'chocolate', label: 'Шоколад', price: 0 }] },
+      { id: 'topping', title: 'Украшение', choices: [{ id: 'none', label: 'Без украшения', price: 0, default: true }, { id: 'decor', label: 'Украсить', price: 100 }] }
+    ] },
+    { id: 'tea-pot', name: 'Чай в чайнике', cat: 'drinks', price: 200, img: 'tea-pot', hidden: false, options: [
+      sizeG('600 мл', '900 мл', 100),
+      { id: 'sort', title: 'Сорт', choices: [{ id: 'assam', label: 'Ассам', price: 0, default: true }, { id: 'dahong', label: 'Дахун пао', price: 0 }] }
+    ] }
+  ];
+  const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
+  assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.catalog.menu.find((m) => m.id === 'tea-pot').options[1].choices.length, 2);
+  const r = await call('POST', '/api', {
+    action: 'create',
+    order: {
+      name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' },
+      items: [
+        { id: 'latte', qty: 1, opts: { size: 'large' } },
+        { id: 'milkshake', qty: 1, opts: { flavor: 'strawberry', topping: 'decor' } },
+        { id: 'tea-pot', qty: 1, opts: { size: 'large', sort: 'dahong' } }
+      ]
+    }
+  }, { ip: '10.0.0.19' });
+  assert.equal(r.res.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.items[0].price, 199);
+  assert.equal(r.data.order.items[1].price, 350);
+  assert.equal(r.data.order.items[1].opts, 'Клубника · Украсить');
+  assert.equal(r.data.order.items[2].price, 300);
+  assert.equal(r.data.order.items[2].opts, '900 мл · Дахун пао');
+  assert.equal(r.data.order.total, 849);
+});
+
 await test('image upload: admin-only, validates data URL, serves image bytes', async () => {
   const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
   const dataUrl = 'data:image/png;base64,' + png1x1;
