@@ -795,16 +795,18 @@
   var pollTimer = null;
   var orderAudio = null;
   var speechVoices = [];
-  try {
-    if (window.Audio) {
-      orderAudio = new Audio('assets/sound/order.wav');
+  function ensureOrderAudio() {
+    if (orderAudio || !window.Audio) return orderAudio;
+    try {
+      orderAudio = new Audio('assets/sound/notify.wav');
       orderAudio.preload = 'auto';
       orderAudio.playsInline = true;
       orderAudio.setAttribute('playsinline', '');
       orderAudio.setAttribute('webkit-playsinline', '');
       orderAudio.load();
-    }
-  } catch (e) {}
+    } catch (e) { orderAudio = null; }
+    return orderAudio;
+  }
   try {
     if (window.speechSynthesis) {
       speechVoices = window.speechSynthesis.getVoices ? (window.speechSynthesis.getVoices() || []) : [];
@@ -817,28 +819,28 @@
   } catch (e) {}
   var lastAudioUnlockAt = 0;
   function unlockAudioElement() {
-    if (!orderAudio) return;
+    var a = ensureOrderAudio();
+    if (!a) return;
     var now = Date.now();
     if (now - lastAudioUnlockAt < 500) return;
     lastAudioUnlockAt = now;
     try {
-      // короткое «почти беззвучное» воспроизведение внутри жеста пользователя
-      // разблокирует воспроизведение звука позже на iOS/Safari и Android WebView
-      orderAudio.volume = 0.001;
-      try { orderAudio.currentTime = 0; } catch (e0) {}
-      var p = orderAudio.play();
-      if (p && p.then) {
-        p.then(function () {
-          setTimeout(function () {
-            try { orderAudio.pause(); orderAudio.currentTime = 0; orderAudio.volume = 1; } catch (e) {}
-          }, 90);
-        }, function () { try { orderAudio.volume = 1; } catch (e) {} });
-      } else {
-        setTimeout(function () {
-          try { orderAudio.pause(); orderAudio.currentTime = 0; orderAudio.volume = 1; } catch (e) {}
-        }, 90);
+      // Разблокировка без единого звука: элемент играет в беззвучном режиме
+      // внутри жеста пользователя, затем ставится на паузу. Так на экране
+      // заказа/входа не будет никаких «пиков» и коротких уведомлений.
+      a.muted = true;
+      a.volume = 0;
+      try { a.currentTime = 0; } catch (e0) {}
+      var p = a.play();
+      function reset() {
+        try { a.pause(); a.currentTime = 0; a.muted = false; a.volume = 1; } catch (e) {}
       }
-    } catch (e) { try { orderAudio.volume = 1; } catch (e2) {} }
+      if (p && typeof p.then === 'function') {
+        p.then(function () { setTimeout(reset, 60); }, function () { try { a.muted = false; a.volume = 1; } catch (e) {} });
+      } else {
+        setTimeout(reset, 60);
+      }
+    } catch (e) { try { a.muted = false; a.volume = 1; } catch (e2) {} }
   }
   function unlockAnnouncements() {
     unlockAudioElement();
@@ -866,7 +868,7 @@
     function ring() {
       if (!adminAudioCtx) return;
       var t0 = adminAudioCtx.currentTime + 0.02;
-      // приятное восходящее арпеджио E-мажор (как в order.wav)
+      // приятное восходящее арпеджио E-мажор (как в notify.wav)
       [659.25, 830.61, 987.77, 1318.51].forEach(function (freq, idx) {
         [1, 1.004].forEach(function (detune) {
           var osc = adminAudioCtx.createOscillator();
@@ -896,13 +898,14 @@
     // основной путь на телефонах — обычный <audio> с готовым WAV-звонком
     // (работает в iOS/Android WebView после разблокировки жестом);
     // если браузер не дал воспроизвести файл — запасной вариант через Web Audio
-    if (orderAudio) {
+    var a = ensureOrderAudio();
+    if (a) {
       try {
-        orderAudio.pause();
-        orderAudio.muted = false;
-        orderAudio.volume = 1;
-        try { orderAudio.currentTime = 0; } catch (e0) {}
-        var p = orderAudio.play();
+        a.pause();
+        a.muted = false;
+        a.volume = 1;
+        try { a.currentTime = 0; } catch (e0) {}
+        var p = a.play();
         if (p && typeof p.then === 'function') {
           p.then(function () {}, function () { try { playWebAudioChime(); } catch (e) {} });
         }
@@ -4413,10 +4416,13 @@
   document.addEventListener('keydown', onDocumentKeydown);
   window.addEventListener('popstate', handleRouteChange);
   window.addEventListener('hashchange', handleRouteChange);
-  document.addEventListener('pointerdown', unlockAnnouncements, { once: true, passive: true });
-  document.addEventListener('touchstart', unlockAnnouncements, { once: true, passive: true });
-  document.addEventListener('keydown', unlockAnnouncements, { once: true });
-  document.addEventListener('click', unlockAnnouncements, { once: true, passive: true });
+  // Звук готовим только в панели сотрудников; в гостевой части приложения
+  // никакие звуки не воспроизводятся и не разблокируются.
+  function unlockIfStaff() {
+    if (state.route && state.route.name === 'admin') unlockAnnouncements();
+  }
+  document.addEventListener('pointerdown', unlockIfStaff, { passive: true });
+  document.addEventListener('keydown', unlockIfStaff);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
     if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken) {
