@@ -7,3 +7,7 @@ vk-hosting-config.json
 build.zip
 wrangler.toml
 .wrangler/
+server/yandex/.deploy-state.json
+server/yandex/.build/
+server/yandex/.build-function.zip
+server/yandex/lib/orders-worker.mjs

@@ -383,12 +383,17 @@ async function issueToken(env, role) {
   const payload = 'v1.' + role + '.' + exp;
   return payload + '.' + await hmacHex(env.SESSION_SECRET, payload);
 }
-/* Возвращает 'admin' | 'cashier' | '' (недействительный токен). */
-async function verifyAdmin(request, env) {
+/* Возвращает 'admin' | 'cashier' | '' (недействительный токен).
+   Токен принимаем из заголовка Authorization или из поля тела _auth:
+   некоторые облачные шлюзы (например, Yandex Cloud Functions) удаляют
+   заголовок Authorization из входящего запроса. */
+async function verifyAdmin(request, env, body) {
   if (!env.SESSION_SECRET) return '';
+  let token = '';
   const auth = request.headers.get('Authorization') || '';
-  if (auth.indexOf('Bearer ') !== 0) return '';
-  const token = auth.slice(7).trim();
+  if (auth.indexOf('Bearer ') === 0) token = auth.slice(7).trim();
+  if (!token && body && typeof body._auth === 'string') token = body._auth.trim();
+  if (!token) return '';
   const parts = token.split('.');
   if (parts.length !== 4 || parts[0] !== 'v1') return '';
   const role = parts[1];
@@ -548,7 +553,7 @@ async function handlePost(body, request, env, origin, nowMs) {
   }
 
   if (action === 'admin-state' || action === 'status' || action === 'admin-save-content' || action === 'admin-upload-image') {
-    const role = await verifyAdmin(request, env);
+    const role = await verifyAdmin(request, env, body);
     if (!role) return fail('unauthorized', 401, origin, env);
     const rl = await rateLimit(env, action, request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
@@ -556,7 +561,7 @@ async function handlePost(body, request, env, origin, nowMs) {
 
     if (action === 'admin-state') {
       if (role === 'admin') {
-        return json({ ok: true, role: 'admin', orders: state.orders, surveys: state.surveys, catalog: state.catalog }, 200, origin, env);
+        return json({ ok: true, role: 'admin', orders: state.orders, surveys: state.surveys, catalog: state.catalog, seq: state.seq }, 200, origin, env);
       }
       // кассир видит только заказы; статистика и управление ему недоступны
       return json({ ok: true, role: 'cashier', orders: state.orders }, 200, origin, env);
@@ -576,7 +581,9 @@ async function handlePost(body, request, env, origin, nowMs) {
       const imgId = 'img-' + nowMs.toString(36) + toHex(crypto.getRandomValues(new Uint8Array(4)));
       await env.CAFE_DATA.put('img:' + imgId, JSON.stringify({ mime: m[1], b64: b64 }));
       const originUrl = request.headers.get('X-Cafe-Public-Origin') || new URL(request.url).origin;
-      return json({ ok: true, url: originUrl + '/api/image?id=' + imgId }, 200, origin, env);
+      const imageBase = request.headers.get('X-Cafe-Image-Base');
+      const imageUrl = imageBase ? (imageBase.replace(/\/+$/, '') + '?id=' + imgId) : (originUrl + '/api/image?id=' + imgId);
+      return json({ ok: true, url: imageUrl }, 200, origin, env);
     }
 
     if (action === 'admin-save-content') {

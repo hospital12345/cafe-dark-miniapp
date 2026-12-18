@@ -608,6 +608,14 @@
     if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
     return headers;
   }
+  /* Токен дублируем в теле запроса (_auth): Yandex Cloud Functions вырезает
+     заголовок Authorization из входящих HTTPS-запросов. */
+  function apiBody(payload, opts) {
+    if (!opts.noAuth && state.adminToken && payload && typeof payload === 'object') {
+      return JSON.stringify(Object.assign({}, payload, { _auth: state.adminToken }));
+    }
+    return JSON.stringify(payload);
+  }
   function apiErrorFrom(res, data) {
     var err = new Error((data && data.error) || ('http_' + res.status));
     err.code = (data && data.error) || ('http_' + res.status);
@@ -664,7 +672,7 @@
         pending += 1;
         var controller = window.AbortController ? new AbortController() : null;
         if (controller) controllers.push(controller);
-        var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
+        var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: apiBody(payload, opts), cache: 'no-store' };
         if (controller) fetchOpts.signal = controller.signal;
         var timer = setTimeout(function () { if (controller) { try { controller.abort(); } catch (e) {} } }, ATTEMPT_TIMEOUT);
         var request;
@@ -731,7 +739,7 @@
       if (idx >= urls.length) return Promise.reject(networkError());
       var url = urls[idx];
       var controller = null, timer = null;
-      var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
+      var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: apiBody(payload, opts), cache: 'no-store' };
       if (window.AbortController) {
         controller = new AbortController();
         fetchOpts.signal = controller.signal;

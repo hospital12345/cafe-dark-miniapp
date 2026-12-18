@@ -155,6 +155,10 @@ await test('admin-state: returns orders + surveys only with valid token', async 
   assert.equal(r.data.orders.length, 1);
   assert.equal(r.data.surveys.length, 1);
   assert.equal(r.data.reviews, undefined);
+  // токен можно передать в теле (_auth) — для шлюзов, вырезающих Authorization
+  const viaBody = await call('POST', '/api', { action: 'admin-state', _auth: globalThis.adminToken }, { ip: globalThis.adminIp });
+  assert.equal(viaBody.res.status, 200);
+  assert.equal(viaBody.data.orders.length, 1);
 });
 
 await test('roles: cashier sees only orders and statuses; statistics/management forbidden', async () => {
