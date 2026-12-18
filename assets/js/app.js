@@ -620,41 +620,60 @@
     err.code = 'network_error';
     return err;
   }
+  /* На нестабильной сети (РФ) один адрес может «зависнуть» на TLS-рукопожатии.
+     Поэтому пробуем оба адреса с коротким таймаутом (3,5 с) и до 3 раундов:
+     каждый раунд — свежие соединения, порядок адресов чередуется. */
   function staggeredApi(urls, payload, opts) {
+    var MAX_ROUNDS = 3, ATTEMPT_TIMEOUT = 3500, STAGGER = 450;
     return new Promise(function (resolve, reject) {
-      var finished = false, firstErr = null, started = 0, pending = 0, staggerTimer = null;
+      var finished = false, httpError = null, pending = 0, launched = 0, round = 0;
+      var roundUrls = [];
       var controllers = [];
+      var staggerTimer = null, retryTimer = null, graceTimer = null;
+      function clearAllTimers() {
+        if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+      }
       function finishOk(data, url) {
         if (finished) return;
         finished = true;
-        if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
+        clearAllTimers();
         rememberApiUrl(url);
         controllers.forEach(function (c) { try { c.abort(); } catch (e) {} });
         resolve(data);
       }
-      function maybeReject() {
-        if (finished || pending > 0) return;
-        if (started < urls.length) { launch(); return; }
+      function finishErr() {
+        if (finished) return;
         finished = true;
-        reject(firstErr || networkError());
+        clearAllTimers();
+        reject(httpError || networkError());
       }
-      function launch() {
-        if (finished || started >= urls.length) return;
-        var url = urls[started++];
+      function maybeRoundDone() {
+        if (finished || pending > 0) return;
+        if (launched < roundUrls.length) { launchNext(); return; }
+        if (httpError) { finishErr(); return; }
+        if (round >= MAX_ROUNDS) { finishErr(); return; }
+        if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(function () { retryTimer = null; startRound(); }, 180);
+      }
+      function launchNext() {
+        if (finished || launched >= roundUrls.length) return;
+        var url = roundUrls[launched++];
         pending += 1;
         var controller = window.AbortController ? new AbortController() : null;
         if (controller) controllers.push(controller);
         var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
         if (controller) fetchOpts.signal = controller.signal;
-        var timer = setTimeout(function () { if (controller) { try { controller.abort(); } catch (e) {} } }, 12000);
+        var timer = setTimeout(function () { if (controller) { try { controller.abort(); } catch (e) {} } }, ATTEMPT_TIMEOUT);
         var request;
         try {
           request = fetch(url, fetchOpts);
         } catch (e) {
           clearTimeout(timer);
           pending -= 1;
-          launch();
-          maybeReject();
+          maybeRoundDone();
           return;
         }
         Promise.resolve(request).then(function (res) {
@@ -663,29 +682,43 @@
             pending -= 1;
             if (finished) return;
             if (!res.ok || data.ok === false) {
-              if (!firstErr) firstErr = apiErrorFrom(res, data);
-              launch();
-              maybeReject();
+              if (!httpError) {
+                httpError = apiErrorFrom(res, data);
+                // не ждём зависший второй адрес дольше 1,2 с, если сервер уже ответил ошибкой
+                if (graceTimer) clearTimeout(graceTimer);
+                graceTimer = setTimeout(function () { graceTimer = null; if (!finished) finishErr(); }, 1200);
+              }
+              maybeRoundDone();
               return;
             }
             finishOk(data, url);
           });
-        }, function (err) {
+        }, function () {
           clearTimeout(timer);
           pending -= 1;
           if (finished) return;
-          if (err && !firstErr) firstErr = err;
-          launch();
-          maybeReject();
+          maybeRoundDone();
         });
       }
-      launch();
-      if (urls.length > 1) {
-        staggerTimer = setTimeout(function () {
-          staggerTimer = null;
-          if (!finished && started < urls.length) launch();
-        }, 550);
+      function startRound() {
+        if (finished) return;
+        round += 1;
+        if (round > MAX_ROUNDS) { finishErr(); return; }
+        // в чётных раундах начинаем с другого адреса — шанс попасть на рабочий маршрут
+        roundUrls = (urls.length > 1 && round % 2 === 0) ? urls.slice().reverse() : urls.slice();
+        launched = 0;
+        pending = 0;
+        controllers = [];
+        if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
+        launchNext();
+        if (roundUrls.length > 1) {
+          staggerTimer = setTimeout(function () {
+            staggerTimer = null;
+            if (!finished && launched < roundUrls.length) launchNext();
+          }, STAGGER);
+        }
       }
+      startRound();
     });
   }
   function apiRequest(payload, opts) {
@@ -702,7 +735,7 @@
       if (window.AbortController) {
         controller = new AbortController();
         fetchOpts.signal = controller.signal;
-        var attemptTimeout = idx < urls.length - 1 ? 6000 : 15000;
+        var attemptTimeout = idx < urls.length - 1 ? 4500 : 15000;
         timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, attemptTimeout);
       }
       var request;
