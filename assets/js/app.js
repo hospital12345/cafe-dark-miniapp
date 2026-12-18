@@ -752,7 +752,55 @@
   /* ---------- динамические объявления новых заказов ---------- */
   var adminAudioCtx = null;
   var pollTimer = null;
+  var orderAudio = null;
+  var speechVoices = [];
+  try {
+    if (window.Audio) {
+      orderAudio = new Audio('assets/sound/order.wav');
+      orderAudio.preload = 'auto';
+      orderAudio.playsInline = true;
+      orderAudio.setAttribute('playsinline', '');
+      orderAudio.setAttribute('webkit-playsinline', '');
+      orderAudio.load();
+    }
+  } catch (e) {}
+  try {
+    if (window.speechSynthesis) {
+      speechVoices = window.speechSynthesis.getVoices ? (window.speechSynthesis.getVoices() || []) : [];
+      if (window.speechSynthesis.addEventListener) {
+        window.speechSynthesis.addEventListener('voiceschanged', function () {
+          try { speechVoices = window.speechSynthesis.getVoices() || speechVoices; } catch (e) {}
+        });
+      }
+    }
+  } catch (e) {}
+  var lastAudioUnlockAt = 0;
+  function unlockAudioElement() {
+    if (!orderAudio) return;
+    var now = Date.now();
+    if (now - lastAudioUnlockAt < 500) return;
+    lastAudioUnlockAt = now;
+    try {
+      // короткое «почти беззвучное» воспроизведение внутри жеста пользователя
+      // разблокирует воспроизведение звука позже на iOS/Safari и Android WebView
+      orderAudio.volume = 0.001;
+      try { orderAudio.currentTime = 0; } catch (e0) {}
+      var p = orderAudio.play();
+      if (p && p.then) {
+        p.then(function () {
+          setTimeout(function () {
+            try { orderAudio.pause(); orderAudio.currentTime = 0; orderAudio.volume = 1; } catch (e) {}
+          }, 90);
+        }, function () { try { orderAudio.volume = 1; } catch (e) {} });
+      } else {
+        setTimeout(function () {
+          try { orderAudio.pause(); orderAudio.currentTime = 0; orderAudio.volume = 1; } catch (e) {}
+        }, 90);
+      }
+    } catch (e) { try { orderAudio.volume = 1; } catch (e2) {} }
+  }
   function unlockAnnouncements() {
+    unlockAudioElement();
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
@@ -768,9 +816,9 @@
         } catch (e2) {}
       }
     } catch (e) {}
-    try { if (window.speechSynthesis && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices(); } catch (e) {}
+    try { if (window.speechSynthesis && window.speechSynthesis.getVoices) speechVoices = window.speechSynthesis.getVoices() || speechVoices; } catch (e) {}
   }
-  function playChime() {
+  function playWebAudioChime() {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!adminAudioCtx) adminAudioCtx = new AC();
@@ -800,6 +848,25 @@
       } else ring();
     } catch (e) { try { ring(); } catch (e2) {} }
   }
+  function playChime() {
+    // основной путь на телефонах — обычный <audio> с готовым WAV-звонком
+    // (работает в iOS/Android WebView после разблокировки жестом);
+    // если браузер не дал воспроизвести файл — запасной вариант через Web Audio
+    if (orderAudio) {
+      try {
+        orderAudio.pause();
+        orderAudio.muted = false;
+        orderAudio.volume = 1;
+        try { orderAudio.currentTime = 0; } catch (e0) {}
+        var p = orderAudio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(function () {}, function () { try { playWebAudioChime(); } catch (e) {} });
+        }
+        return;
+      } catch (e) {}
+    }
+    try { playWebAudioChime(); } catch (e) {}
+  }
   function announceNewOrders(orders) {
     if (!orders || !orders.length) return;
     var codes = orders.map(orderCode);
@@ -807,8 +874,8 @@
     toast(text);
     try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
     if (!state.adminSound) return;
-    unlockAnnouncements();
     try { playChime(); } catch (e) {}
+    // голосовое объявление — если браузер поддерживает синтез речи
     try {
       if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
         var u = new window.SpeechSynthesisUtterance(text);
@@ -816,7 +883,7 @@
         u.rate = 1;
         u.pitch = 1;
         u.volume = 1;
-        var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+        var voices = window.speechSynthesis.getVoices ? (window.speechSynthesis.getVoices() || []) : speechVoices;
         for (var i = 0; i < voices.length; i++) {
           if (voices[i].lang && voices[i].lang.toLowerCase().indexOf('ru') === 0) { u.voice = voices[i]; break; }
         }
