@@ -20,8 +20,28 @@
   <link rel="preload" href="assets/fonts/f2.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="assets/fonts/fonts.css">
   <link rel="stylesheet" href="assets/css/style.css">
+  <style>
+    .splash { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 0%, #221c15 0%, #120f0b 55%, #0b0907 100%); transition: opacity .4s ease, visibility .4s ease; }
+    .splash.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    .splash-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px; text-align: center; }
+    .splash-logo { width: 132px; height: 132px; object-fit: contain; filter: drop-shadow(0 18px 34px rgba(0,0,0,.55)); animation: splashPulse 1.8s ease-in-out infinite; }
+    .splash-title { font-family: 'Cormorant Garamond', Georgia, serif; font-size: 30px; font-weight: 600; color: #f6ead8; letter-spacing: .01em; }
+    .splash-bar { width: 210px; height: 4px; border-radius: 999px; background: rgba(244,228,204,.14); overflow: hidden; }
+    .splash-fill { display: block; height: 100%; width: 4%; border-radius: inherit; background: linear-gradient(90deg, #c9ad86, #f4e4cc); transition: width .18s ease; }
+    .splash-sub { font-size: 12.5px; color: #a99e8e; letter-spacing: .02em; min-height: 16px; }
+    @keyframes splashPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+    @media (prefers-reduced-motion: reduce) { .splash-logo { animation: none; } }
+  </style>
 </head>
 <body>
+  <div id="splash" class="splash" role="status" aria-live="polite" aria-label="Загрузка приложения">
+    <div class="splash-inner">
+      <img class="splash-logo" src="assets/img/logo.webp" width="132" height="132" alt="">
+      <div class="splash-title">Кофе и десерты</div>
+      <div class="splash-bar"><span class="splash-fill" id="splash-fill"></span></div>
+      <div class="splash-sub" id="splash-sub">Загружаем меню…</div>
+    </div>
+  </div>
   <div id="app" class="app">
     <a class="skip-link" href="#view">К содержимому</a>
     <main id="view" class="view" tabindex="-1"></main>

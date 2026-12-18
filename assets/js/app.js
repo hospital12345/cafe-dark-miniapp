@@ -4348,6 +4348,63 @@
     }
   });
 
+  /* ---------- экран загрузки: предзагружаем логотип, hero и фото меню ---------- */
+  function runSplashPreload() {
+    var splash = document.getElementById('splash');
+    if (!splash) return;
+    var fill = document.getElementById('splash-fill');
+    var sub = document.getElementById('splash-sub');
+    var urls = ['assets/img/logo.webp', 'assets/img/hero.webp'];
+    (CAFE.data.items || []).forEach(function (it) {
+      if (!it) return;
+      var u = imageUrl(it.thumb || it.img, 'thumb');
+      if (u && urls.indexOf(u) < 0) urls.push(u);
+    });
+    (state.offers || []).forEach(function (o) {
+      if (!o || !o.image) return;
+      var u = imageUrl(o.image, 'wide');
+      if (u && urls.indexOf(u) < 0) urls.push(u);
+    });
+    var total = urls.length, done = 0, finished = false;
+    var startedAt = Date.now();
+    function update() {
+      var pct = total ? Math.round(done / total * 100) : 100;
+      if (fill) fill.style.width = Math.max(4, pct) + '%';
+      if (sub) sub.textContent = pct >= 100 ? 'Готово!' : ('Загружаем меню… ' + pct + '%');
+    }
+    function finish() {
+      if (finished) return;
+      finished = true;
+      var wait = Math.max(0, 420 - (Date.now() - startedAt));
+      setTimeout(function () {
+        if (fill) fill.style.width = '100%';
+        if (sub) sub.textContent = 'Готово!';
+        splash.classList.add('is-hidden');
+        setTimeout(function () {
+          if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+        }, 480);
+      }, wait);
+    }
+    update();
+    if (!total) { finish(); return; }
+    urls.forEach(function (u) {
+      var img = new Image();
+      var settled = false;
+      function onDone() {
+        if (settled) return;
+        settled = true;
+        done += 1;
+        update();
+        if (done >= total) finish();
+      }
+      img.onload = onDone;
+      img.onerror = onDone;
+      img.src = u;
+    });
+    // страховка: даже на очень медленной сети не держим экран загрузки дольше 5,5 с
+    setTimeout(finish, 5500);
+  }
+
   /* ---------- старт ---------- */
   document.addEventListener('click', onDocumentClick);
   document.addEventListener('input', onDocumentInput);
@@ -4400,5 +4457,6 @@
   reloadSurveys();
   render({ animate: true });
   syncRouteData();
+  runSplashPreload();
   initVK();
 })();
