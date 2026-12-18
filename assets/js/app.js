@@ -65,7 +65,7 @@
     user: 'cafe_dark_user_v1',
     pickup: 'cafe_dark_pickup_v1',
     surveys: 'cafe_dark_surveys_v1',
-    adminSound: 'cafe_dark_admin_sound_v1',
+    adminSound: 'cafe_dark_admin_sound_v2',
     catalog: 'cafe_dark_catalog_v1',
     apiUrl: 'cafe_dark_api_url_v2'
   };
@@ -109,6 +109,7 @@
     adminOrdersLoaded: false,
     adminLoading: false,
     adminDataSig: '',
+    adminPendingStatus: {},
     manageBusy: false,
     manageTab: 'offers',
     manageCat: 'all',
@@ -199,9 +200,13 @@
   function apiBaseUrls() {
     var configured = [];
     if (CFG.ordersApiUrl) configured.push(CFG.ordersApiUrl);
-    if (CFG.ordersApiFallbackUrl) configured.push(CFG.ordersApiFallbackUrl);
+    if (CFG.ordersApiFallbackUrl && configured.indexOf(CFG.ordersApiFallbackUrl) < 0) configured.push(CFG.ordersApiFallbackUrl);
+    return configured;
+  }
+  /* Порядок адресов: сначала запомненный рабочий (если он ещё в конфиге), затем остальные. */
+  function apiOrderedUrls() {
+    var configured = apiBaseUrls();
     var out = [];
-    // сохранённый рабочий адрес используем, только если он всё ещё прописан в конфиге
     if (state.apiWorkingUrl && configured.indexOf(state.apiWorkingUrl) >= 0) out.push(state.apiWorkingUrl);
     configured.forEach(function (u) { if (out.indexOf(u) < 0) out.push(u); });
     return out;
@@ -569,8 +574,11 @@
     } catch (e) {}
   }
   /* Запрос к общему API. Возвращает Promise; ошибки — с полями code/status/retryAfter. */
-  var RACE_ACTIONS = { 'catalog': 1, 'admin-state': 1, 'statuses': 1, 'admin-login': 1 };
-  var NO_TIMEOUT_FALLBACK_ACTIONS = { 'create': 1, 'survey': 1 };
+  /* Заказ и анкета не должны уйти дважды — их отправляем последовательно.
+     Остальные действия (чтение, вход, статус, сохранение) идемпотентны:
+     основной адрес запрашивается сразу, резервный — через 550 мс, если основной
+     ещё не ответил; побеждает первый успешный ответ. */
+  var SEQUENTIAL_ACTIONS = { 'create': 1, 'survey': 1 };
   function apiHeaders(opts) {
     var headers = { 'Content-Type': 'application/json' };
     if (!opts.noAuth && state.adminToken) headers['Authorization'] = 'Bearer ' + state.adminToken;
@@ -588,28 +596,28 @@
     err.code = 'network_error';
     return err;
   }
-  /* Чтение и вход: отправляем запрос параллельно на все адреса API и берём
-     первый успешный ответ. Так панель не ждёт 4–15 секунд недоступный домен. */
-  function raceApi(urls, payload, opts) {
+  function staggeredApi(urls, payload, opts) {
     return new Promise(function (resolve, reject) {
-      var pending = urls.length, finished = false, firstErr = null, graceTimer = null;
+      var finished = false, firstErr = null, started = 0, pending = 0, staggerTimer = null;
       var controllers = [];
-      function finishError() {
+      function finishOk(data, url) {
         if (finished) return;
         finished = true;
-        if (graceTimer) clearTimeout(graceTimer);
+        if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
+        rememberApiUrl(url);
+        controllers.forEach(function (c) { try { c.abort(); } catch (e) {} });
+        resolve(data);
+      }
+      function maybeReject() {
+        if (finished || pending > 0) return;
+        if (started < urls.length) { launch(); return; }
+        finished = true;
         reject(firstErr || networkError());
       }
-      function fail(err) {
-        if (finished) return;
-        if (err && !firstErr) firstErr = err;
-        pending -= 1;
-        // если один адрес уже ответил ошибкой (например, неверный PIN), не ждём
-        // зависший второй дольше секунды
-        if (firstErr && firstErr.status && !graceTimer) graceTimer = setTimeout(finishError, 1000);
-        if (pending <= 0) finishError();
-      }
-      urls.forEach(function (url) {
+      function launch() {
+        if (finished || started >= urls.length) return;
+        var url = urls[started++];
+        pending += 1;
         var controller = window.AbortController ? new AbortController() : null;
         if (controller) controllers.push(controller);
         var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
@@ -620,49 +628,58 @@
           request = fetch(url, fetchOpts);
         } catch (e) {
           clearTimeout(timer);
-          fail(e);
+          pending -= 1;
+          launch();
+          maybeReject();
           return;
         }
         Promise.resolve(request).then(function (res) {
           clearTimeout(timer);
           return res.json().catch(function () { return {}; }).then(function (data) {
-            if (!res.ok || data.ok === false) { fail(apiErrorFrom(res, data)); return; }
+            pending -= 1;
             if (finished) return;
-            finished = true;
-            if (graceTimer) clearTimeout(graceTimer);
-            rememberApiUrl(url);
-            controllers.forEach(function (c) { try { c.abort(); } catch (e) {} });
-            resolve(data);
+            if (!res.ok || data.ok === false) {
+              if (!firstErr) firstErr = apiErrorFrom(res, data);
+              launch();
+              maybeReject();
+              return;
+            }
+            finishOk(data, url);
           });
         }, function (err) {
           clearTimeout(timer);
-          fail(err);
+          pending -= 1;
+          if (finished) return;
+          if (err && !firstErr) firstErr = err;
+          launch();
+          maybeReject();
         });
-      });
+      }
+      launch();
+      if (urls.length > 1) {
+        staggerTimer = setTimeout(function () {
+          staggerTimer = null;
+          if (!finished && started < urls.length) launch();
+        }, 550);
+      }
     });
   }
   function apiRequest(payload, opts) {
     opts = opts || {};
     if (!apiConfigured()) return Promise.reject(Object.assign(new Error('no_api'), { code: 'no_api' }));
-    var urls = apiBaseUrls();
+    var urls = apiOrderedUrls();
     var action = payload && payload.action;
-    // admin-login всегда проверяет оба адреса параллельно; остальные чтения —
-    // только пока рабочий адрес ещё не запомнен (потом опросы идут в один адрес)
-    if (urls.length > 1 && RACE_ACTIONS[action] && (action === 'admin-login' || !state.apiWorkingUrl)) {
-      return raceApi(urls, payload, opts);
-    }
+    if (!SEQUENTIAL_ACTIONS[action]) return staggeredApi(urls, payload, opts);
     function tryUrl(idx) {
       if (idx >= urls.length) return Promise.reject(networkError());
       var url = urls[idx];
-      var controller = null, timer = null, timedOut = false;
+      var controller = null, timer = null;
       var fetchOpts = { method: 'POST', headers: apiHeaders(opts), body: JSON.stringify(payload), cache: 'no-store' };
       if (window.AbortController) {
         controller = new AbortController();
         fetchOpts.signal = controller.signal;
-        // изменяющие запросы идут на уже проверенный рабочий адрес; резервный —
-        // только при мгновенной сетевой ошибке (обрыв/домен недоступен)
-        var attemptTimeout = idx < urls.length - 1 ? 10000 : 15000;
-        timer = setTimeout(function () { timedOut = true; try { controller.abort(); } catch (e) {} }, attemptTimeout);
+        var attemptTimeout = idx < urls.length - 1 ? 6000 : 15000;
+        timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, attemptTimeout);
       }
       var request;
       try {
@@ -680,8 +697,6 @@
         });
       }, function () {
         if (timer) clearTimeout(timer);
-        // таймаут заказа/анкеты не повторяем на другом адресе, чтобы не создать дубль
-        if (timedOut && NO_TIMEOUT_FALLBACK_ACTIONS[action]) return Promise.reject(networkError());
         return tryUrl(idx + 1);
       });
     }
@@ -719,6 +734,14 @@
       if (AC) {
         if (!adminAudioCtx) adminAudioCtx = new AC();
         if (adminAudioCtx.state === 'suspended') adminAudioCtx.resume();
+        // короткий «тихий» буфер разблокирует звук в iOS/Safari и VK WebView
+        try {
+          var buf = adminAudioCtx.createBuffer(1, 1, 22050);
+          var src = adminAudioCtx.createBufferSource();
+          src.buffer = buf;
+          src.connect(adminAudioCtx.destination);
+          src.start(0);
+        } catch (e2) {}
       }
     } catch (e) {}
     try { if (window.speechSynthesis && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices(); } catch (e) {}
@@ -727,30 +750,40 @@
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!adminAudioCtx) adminAudioCtx = new AC();
-    if (adminAudioCtx.state === 'suspended') adminAudioCtx.resume();
-    var t0 = adminAudioCtx.currentTime;
-    [880, 1174.66].forEach(function (freq, idx) {
-      var osc = adminAudioCtx.createOscillator();
-      var gain = adminAudioCtx.createGain();
-      var start = t0 + idx * 0.17;
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.2, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
-      osc.connect(gain);
-      gain.connect(adminAudioCtx.destination);
-      osc.start(start);
-      osc.stop(start + 0.42);
-    });
+    function ring() {
+      if (!adminAudioCtx) return;
+      var t0 = adminAudioCtx.currentTime + 0.02;
+      [880, 1174.66, 1567.98].forEach(function (freq, idx) {
+        var osc = adminAudioCtx.createOscillator();
+        var gain = adminAudioCtx.createGain();
+        var start = t0 + idx * 0.16;
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.32, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+        osc.connect(gain);
+        gain.connect(adminAudioCtx.destination);
+        osc.start(start);
+        osc.stop(start + 0.5);
+      });
+    }
+    try {
+      if (adminAudioCtx.state === 'suspended') {
+        var p = adminAudioCtx.resume();
+        if (p && p.then) p.then(ring, function () { try { ring(); } catch (e) {} });
+        else ring();
+      } else ring();
+    } catch (e) { try { ring(); } catch (e2) {} }
   }
   function announceNewOrders(orders) {
     if (!orders || !orders.length) return;
     var codes = orders.map(orderCode);
     var text = orders.length === 1 ? ('Новый заказ ' + codes[0]) : ('Новые заказы: ' + codes.join(', '));
     toast(text);
-    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
     if (!state.adminSound) return;
+    unlockAnnouncements();
     try { playChime(); } catch (e) {}
     try {
       if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
@@ -758,6 +791,7 @@
         u.lang = 'ru-RU';
         u.rate = 1;
         u.pitch = 1;
+        u.volume = 1;
         var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
         for (var i = 0; i < voices.length; i++) {
           if (voices[i].lang && voices[i].lang.toLowerCase().indexOf('ru') === 0) { u.voice = voices[i]; break; }
@@ -768,22 +802,31 @@
     } catch (e) {}
   }
   function stopPolling() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   }
+  /* Опрос по цепочке setTimeout: следующий запрос планируется после завершения
+     предыдущего, поэтому медленный ответ не «съедает» следующие обновления. */
   function startPolling(name) {
     stopPolling();
-    if (!apiConfigured() || document.hidden) return;
-    if (name === 'admin' && state.adminAuthed && state.adminToken) {
-      pollTimer = setInterval(function () {
-        if (document.hidden || state.route.name !== 'admin' || !state.adminAuthed || !state.adminToken) return;
-        loadAdminState();
-      }, 4000);
-    } else if (name === 'orders') {
-      pollTimer = setInterval(function () {
-        if (document.hidden || state.route.name !== 'orders') return;
-        loadCustomerStatuses();
-      }, 8000);
+    if (!apiConfigured()) return;
+    function schedule(ms) {
+      if (pollTimer) clearTimeout(pollTimer);
+      pollTimer = setTimeout(tick, ms);
     }
+    function tick() {
+      pollTimer = null;
+      if (document.hidden) return;
+      if (name === 'admin') {
+        if (state.route.name !== 'admin' || !state.adminAuthed || !state.adminToken) return;
+        loadAdminState();
+        schedule(3000);
+      } else if (name === 'orders') {
+        if (state.route.name !== 'orders') return;
+        loadCustomerStatuses();
+        schedule(8000);
+      }
+    }
+    schedule(700);
   }
   function adminSessionExpired() {
     state.adminToken = '';
@@ -794,6 +837,7 @@
     state.adminOrdersLoaded = false;
     state.adminLoading = false;
     state.adminDataSig = '';
+    state.adminPendingStatus = {};
     stopPolling();
     try {
       sessionStorage.removeItem('cafe_admin_token');
@@ -821,6 +865,9 @@
       state.adminOrders.forEach(function (o) { if (o && o.id) prev[o.id] = true; });
       var orders = (Array.isArray(data.orders) ? data.orders : []).map(sanitizeOrder).filter(Boolean)
         .sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+      // не даём устаревшему ответу опроса перетереть только что выбранный статус
+      var pendingStatus = state.adminPendingStatus || {};
+      orders.forEach(function (o) { if (pendingStatus[o.id]) o.status = pendingStatus[o.id]; });
       var fresh = [];
       if (hadBaseline) {
         orders.forEach(function (o) {
@@ -2754,19 +2801,39 @@
       if (!state.adminToken) { adminSessionExpired(); return; }
       var current = adminFindOrder(id);
       if (!current || orderStatus(current) === status) return;
+      var prevSnapshot = JSON.parse(JSON.stringify(current));
+      var at = Date.now();
+      // сразу показываем новый статус, не дожидаясь ответа сервера
+      current.status = status;
+      current.updatedAt = at;
+      if (!Array.isArray(current.history)) current.history = [];
+      if (!current.history.length || current.history[current.history.length - 1].status !== status) {
+        current.history.push({ status: status, at: at });
+      }
+      state.adminPendingStatus = state.adminPendingStatus || {};
+      state.adminPendingStatus[id] = status;
+      haptic('medium');
+      rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
       apiRequest({ action: 'status', id: id, status: status }).then(function (data) {
         var clean = sanitizeOrder(data && data.order);
-        if (!clean) return;
-        var found = false;
-        state.adminOrders = state.adminOrders.map(function (o) {
-          if (o.id === clean.id) { found = true; return clean; }
-          return o;
-        });
-        if (!found) state.adminOrders.unshift(clean);
-        haptic('medium');
-        rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
-        toast('Заказ ' + orderCode(clean) + ' — ' + statusLabel(status, true).toLowerCase());
+        if (clean) {
+          state.adminOrders = state.adminOrders.map(function (o) {
+            return o.id === clean.id ? clean : o;
+          });
+          if (state.adminPendingStatus) delete state.adminPendingStatus[id];
+          state.adminDataSig = '';
+          haptic('light');
+          rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
+          toast('Заказ ' + orderCode(clean) + ' — ' + statusLabel(status, true).toLowerCase());
+        }
       }).catch(function (err) {
+        if (state.adminPendingStatus) delete state.adminPendingStatus[id];
+        // возвращаем прежний статус, если сервер не принял изменение
+        state.adminOrders = state.adminOrders.map(function (o) {
+          return o.id === prevSnapshot.id ? prevSnapshot : o;
+        });
+        state.adminDataSig = '';
+        rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
         if (err && (err.status === 401 || err.code === 'unauthorized')) adminSessionExpired();
         else toast(apiUserMessage(err, 'Не удалось обновить статус'));
       });
@@ -3141,6 +3208,7 @@
       state.adminOrdersLoaded = false;
       state.adminLoading = false;
       state.adminDataSig = '';
+      state.adminPendingStatus = {};
       unlockAnnouncements();
       try {
         sessionStorage.setItem('cafe_admin_ok', '1');
@@ -3956,6 +4024,7 @@
         state.adminOrdersLoaded = false;
         state.adminLoading = false;
         state.adminDataSig = '';
+        state.adminPendingStatus = {};
         state.adminFilter = 'active';
         state.adminSearch = '';
         try {
@@ -4139,13 +4208,25 @@
   window.addEventListener('popstate', handleRouteChange);
   window.addEventListener('hashchange', handleRouteChange);
   document.addEventListener('pointerdown', unlockAnnouncements, { once: true, passive: true });
+  document.addEventListener('touchstart', unlockAnnouncements, { once: true, passive: true });
   document.addEventListener('keydown', unlockAnnouncements, { once: true });
+  document.addEventListener('click', unlockAnnouncements, { once: true, passive: true });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken) loadAdminState();
-    else if (state.route.name === 'orders' && apiConfigured()) loadCustomerStatuses();
-    if ((state.route.name === 'admin' || state.route.name === 'orders') && apiConfigured() && !pollTimer) {
-      startPolling(state.route.name);
+    if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken) {
+      unlockAnnouncements();
+      loadAdminState();
+      startPolling('admin');
+    } else if (state.route.name === 'orders' && apiConfigured()) {
+      loadCustomerStatuses();
+      startPolling('orders');
+    }
+  });
+  window.addEventListener('focus', function () {
+    if (document.hidden) return;
+    if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken && !pollTimer) {
+      loadAdminState();
+      startPolling('admin');
     }
   });
 
