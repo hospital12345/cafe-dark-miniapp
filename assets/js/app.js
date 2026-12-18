@@ -1121,6 +1121,7 @@
     chat: '<path d="M4.5 5.2h15v10.6h-7.3L7 19.6v-3.8H4.5V5.2Z"/><path d="M8.5 9.2h7M8.5 12.3h4.5"/>',
     list: '<path d="M9 6.5h10.5M9 12h10.5M9 17.5h10.5"/><circle cx="4.8" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.5" r="1" fill="currentColor" stroke="none"/>',
     lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+    receipt: '<path d="M6.2 3.8h11.6v16.4l-2.3-1.5-1.75 1.5L12 18.7l-1.75 1.5-1.75-1.5-2.3 1.5V3.8Z"/><path d="M9.2 8.4h5.6M9.2 11.8h5.6M9.2 15.2h3.6"/>',
     refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.8v4.4h-4.4"/>',
     edit: '<path d="M4.5 19.5h4l10.2-10.2a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4.5 15.5v4Z"/><path d="m13.5 6.5 4 4"/>'
   };
@@ -3116,6 +3117,7 @@
     var items = [
       { id: 'menu', href: '#/menu', label: 'Меню', ico: 'cup' },
       { id: 'cart', href: '#/cart', label: 'Корзина', ico: 'bag', badge: count },
+      { id: 'orders', href: '#/orders', label: 'Мои заказы', ico: 'receipt' },
       { id: 'about', href: '#/about', label: 'О нас', ico: 'user' }
     ];
     return items.map(function (it) {
@@ -3129,6 +3131,7 @@
   function tabForRoute(name) {
     if (name === 'menu' || name === 'item') return 'menu';
     if (name === 'cart') return 'cart';
+    if (name === 'orders') return 'orders';
     if (name === 'about') return 'about';
     return '';
   }
@@ -3167,7 +3170,7 @@
         html = profileHTML(); title = 'Профиль — ' + CFG.name;
         break;
       case 'orders':
-        html = ordersHTML(); title = 'Мои заказы — ' + CFG.name;
+        html = ordersHTML(); title = 'Мои заказы — ' + CFG.name; showTabs = true; activeTab = 'orders';
         break;
       case 'reviews':
         html = reviewsHTML(); title = 'Отзывы — ' + CFG.name;

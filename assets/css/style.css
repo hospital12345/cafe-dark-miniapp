@@ -1168,6 +1168,7 @@ a.contact-main:hover { text-decoration: underline; text-underline-offset: 3px; }
   font-size: 11px;
   line-height: 1.1;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.16s ease, background-color 0.16s ease;
 }
 .tab:hover { color: var(--text-soft); background: rgba(236, 224, 204, 0.05); }
