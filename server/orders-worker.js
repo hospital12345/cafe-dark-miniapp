@@ -457,6 +457,13 @@ async function sendVkMessage(env, peerId, text) {
   body.set('access_token', String(env.VK_NOTIFY_TOKEN));
   body.set('v', '5.199');
   if (env.VK_GROUP_ID) body.set('group_id', String(env.VK_GROUP_ID));
+  // кнопка под сообщением — сразу открывает панель заказов в мини-приложении
+  body.set('keyboard', JSON.stringify({
+    inline: true,
+    buttons: [[{
+      action: { type: 'open_link', link: 'https://vk.com/app54970587?admin=1', label: 'Открыть панель' }
+    }]]
+  }));
   let controller = null, timer = null;
   if (typeof AbortController !== 'undefined') {
     controller = new AbortController();

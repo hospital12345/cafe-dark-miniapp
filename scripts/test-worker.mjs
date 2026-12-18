@@ -368,10 +368,13 @@ await test('vk notifications: new order sends community message to configured st
   assert.ok(calls.some((c) => c.body.includes('peer_id=333444')));
   assert.ok(calls[0].body.includes('access_token=vk-test-token'));
   assert.ok(calls[0].body.includes('group_id=555'));
+  assert.ok(calls[0].body.includes('keyboard='));
   const msg = decodeURIComponent(calls[0].body.replace(/\+/g, ' '));
   assert.ok(msg.includes('Новый заказ'));
   assert.ok(msg.includes('Бургер с мраморной говядиной'));
   assert.ok(msg.includes('https://vk.com/app54970587?admin=1'));
+  assert.ok(msg.includes('"type":"open_link"'));
+  assert.ok(msg.includes('Открыть панель'));
 });
 
 await test('image upload: admin-only, validates data URL, serves image bytes', async () => {
