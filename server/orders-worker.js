@@ -446,7 +446,6 @@ function vkOrderText(order) {
   if (order.discount > 0) lines.push('Скидка 3=2: −' + order.discount + ' ₽');
   if (order.pickup && order.pickup.label) lines.push('Самовывоз: ' + order.pickup.label);
   if (order.name) lines.push('Гость: ' + order.name + (order.phone ? ', ' + order.phone : ''));
-  lines.push('Открыть панель: https://vk.com/app54970587#admin=1');
   return lines.join('\n');
 }
 async function sendVkMessage(env, peerId, text) {
@@ -461,7 +460,7 @@ async function sendVkMessage(env, peerId, text) {
   body.set('keyboard', JSON.stringify({
     inline: true,
     buttons: [[{
-      action: { type: 'open_link', link: 'https://vk.com/app54970587#admin=1', label: 'Открыть панель' }
+      action: { type: 'open_link', link: 'https://hospital12345.github.io/cafe-dark-miniapp/#/admin', label: 'Открыть панель' }
     }]]
   }));
   let controller = null, timer = null;
