@@ -2272,6 +2272,7 @@
               '<button type="button" class="search-clear" data-action="admin-clear-search" aria-label="Очистить поиск"' + (state.adminSearch ? '' : ' hidden') + '>' + icon('close') + '</button>' +
             '</div>' +
             adminSummaryHTML() +
+            (CFG.vkGroupId ? '<button type="button" class="admin-vk-btn" data-action="vk-allow-messages">' + icon('bell') + 'Включить VK-уведомления</button>' : '') +
           '</div>' +
           '<div class="admin-feed" id="admin-feed" aria-live="polite">' + adminFeedHTML(adminFilteredOrders()) + '</div>' +
         '</div>' +
@@ -4339,6 +4340,20 @@
         toast(state.adminSound ? 'Звук объявлений включён' : 'Звук объявлений выключен');
         var soundBtn = document.querySelector('[data-action="admin-toggle-sound"]');
         if (soundBtn) soundBtn.focus({ preventScroll: true });
+        break;
+      }
+      case 'vk-allow-messages': {
+        var vkGid = parseInt(CFG.vkGroupId, 10);
+        if (!vkGid) { toast('Не указан ID сообщества ВК'); break; }
+        if (window.vkBridge && window.vkBridge.send) {
+          window.vkBridge.send('VKWebAppAllowMessagesFromGroup', { group_id: vkGid }).then(function (data) {
+            toast(data && data.result ? 'VK-уведомления включены' : 'Разрешение не выдано');
+          }).catch(function () {
+            toast('Разрешите сообщения в сообществе ' + (CFG.vkLabel || 'ВКонтакте'));
+          });
+        } else {
+          toast('Откройте приложение ВКонтакте и нажмите ещё раз');
+        }
         break;
       }
       case 'admin-logout': {

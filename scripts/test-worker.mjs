@@ -348,6 +348,32 @@ await test('promo 3=2: every third burger cheapest is free, server-calculated di
   assert.equal(r3.data.order.total, 700);
 });
 
+await test('vk notifications: new order sends community message to configured staff ids', async () => {
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async function (url, opts) {
+    calls.push({ url: String(url), body: String((opts && opts.body) || '') });
+    return new Response(JSON.stringify({ response: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const vkEnv = { ...env, VK_NOTIFY_TOKEN: 'vk-test-token', VK_NOTIFY_IDS: '111222,333444', VK_GROUP_ID: '555' };
+    const r = await call('POST', '/api', { action: 'create', order: { name: 'VK Тест', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'burger-beef', qty: 3 }] } }, { ip: '10.0.0.23', env: vkEnv });
+    assert.equal(r.res.status, 200, JSON.stringify(r.data));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.url === 'https://api.vk.com/method/messages.send'));
+  assert.ok(calls.some((c) => c.body.includes('peer_id=111222')));
+  assert.ok(calls.some((c) => c.body.includes('peer_id=333444')));
+  assert.ok(calls[0].body.includes('access_token=vk-test-token'));
+  assert.ok(calls[0].body.includes('group_id=555'));
+  const msg = decodeURIComponent(calls[0].body.replace(/\+/g, ' '));
+  assert.ok(msg.includes('Новый заказ'));
+  assert.ok(msg.includes('Бургер с мраморной говядиной'));
+  assert.ok(msg.includes('https://vk.com/app54970587?admin=1'));
+});
+
 await test('image upload: admin-only, validates data URL, serves image bytes', async () => {
   const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
   const dataUrl = 'data:image/png;base64,' + png1x1;

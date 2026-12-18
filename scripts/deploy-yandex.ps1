@@ -49,6 +49,7 @@ function Invoke-Yc {
     if ($env:CAFE_SESSION_SECRET) { $safeOut = $safeOut.Replace($env:CAFE_SESSION_SECRET, '***') }
     $safeOut = $safeOut -replace 'YC_SECRET_ACCESS_KEY=[^,\s]+', 'YC_SECRET_ACCESS_KEY=***'
     $safeOut = $safeOut -replace 'SESSION_SECRET=[^,\s]+', 'SESSION_SECRET=***'
+    $safeOut = $safeOut -replace 'VK_NOTIFY_TOKEN=[^,\s]+', 'VK_NOTIFY_TOKEN=***'
     throw "yc $cmdName завершился с ошибкой:`n$safeOut"
   }
   return $out
@@ -82,6 +83,12 @@ if (-not $SessionSecret) {
   $rng.GetBytes($bytes)
   $SessionSecret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
 }
+$vkToken = $env:CAFE_VK_NOTIFY_TOKEN
+if (-not $vkToken) { $vkToken = StateVal 'vkNotifyToken' }
+$vkIds = $env:CAFE_VK_NOTIFY_IDS
+if (-not $vkIds) { $vkIds = StateVal 'vkNotifyIds' }
+$vkGroup = $env:CAFE_VK_GROUP_ID
+if (-not $vkGroup) { $vkGroup = StateVal 'vkGroupId' }
 
 # --- Бакет ---
 if (-not $BucketName) { $BucketName = StateVal 'bucket' }
@@ -151,7 +158,7 @@ try {
 } finally { $zip.Dispose() }
 
 # --- Версия функции ---
-$envString = @(
+$envList = @(
   "ADMIN_PIN=$AdminPin",
   "CASHIER_PIN=$CashierPin",
   "SESSION_SECRET=$SessionSecret",
@@ -160,7 +167,11 @@ $envString = @(
   "YC_SECRET_ACCESS_KEY=$secretAccessKey",
   "YC_S3_REGION=ru-central1",
   "CAFE_PUBLIC_URL=$publicUrl"
-) -join ','
+)
+if ($vkToken) { $envList += "VK_NOTIFY_TOKEN=$vkToken" }
+if ($vkIds) { $envList += "VK_NOTIFY_IDS=$vkIds" }
+if ($vkGroup) { $envList += "VK_GROUP_ID=$vkGroup" }
+$envString = $envList -join ','
 Write-Host 'Загружаем новую версию функции ...'
 Invoke-Yc serverless function version create `
   --function-name $FunctionName `
@@ -184,6 +195,9 @@ $stateObj = [ordered]@{
   accessKeyId = $accessKeyId
   secretAccessKey = $secretAccessKey
   region = 'ru-central1'
+  vkNotifyToken = $vkToken
+  vkNotifyIds = $vkIds
+  vkGroupId = $vkGroup
   updatedAt = (Get-Date).ToString('s')
 }
 $stateObj | ConvertTo-Json | Set-Content -Path $stateFile -Encoding UTF8

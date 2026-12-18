@@ -433,6 +433,61 @@ async function rateLimit(env, action, request) {
   return { ok: true };
 }
 
+/* ---------- VK-уведомления о новых заказах (сообщения сообщества) ---------- */
+function vkPeerIds(env) {
+  return String(env.VK_NOTIFY_IDS || '').split(/[,\s;]+/).map(function (s) { return s.trim(); })
+    .filter(function (s) { return /^\d{1,20}$/.test(s); }).slice(0, 20);
+}
+function vkOrderText(order) {
+  const lines = ['🔔 Новый заказ ' + order.code + ' · ' + order.total + ' ₽'];
+  (order.items || []).forEach(function (it) {
+    lines.push('• ' + it.name + (it.opts ? ' (' + it.opts + ')' : '') + ' ×' + it.qty);
+  });
+  if (order.discount > 0) lines.push('Скидка 3=2: −' + order.discount + ' ₽');
+  if (order.pickup && order.pickup.label) lines.push('Самовывоз: ' + order.pickup.label);
+  if (order.name) lines.push('Гость: ' + order.name + (order.phone ? ', ' + order.phone : ''));
+  lines.push('Открыть панель: https://vk.com/app54970587?admin=1');
+  return lines.join('\n');
+}
+async function sendVkMessage(env, peerId, text) {
+  const body = new URLSearchParams();
+  body.set('peer_id', String(peerId));
+  body.set('random_id', String(Math.floor(Math.random() * 2000000000) + 1));
+  body.set('message', text);
+  body.set('access_token', String(env.VK_NOTIFY_TOKEN));
+  body.set('v', '5.199');
+  if (env.VK_GROUP_ID) body.set('group_id', String(env.VK_GROUP_ID));
+  let controller = null, timer = null;
+  if (typeof AbortController !== 'undefined') {
+    controller = new AbortController();
+    timer = setTimeout(function () { try { controller.abort(); } catch (e) {} }, 3000);
+  }
+  try {
+    const res = await fetch('https://api.vk.com/method/messages.send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+      signal: controller ? controller.signal : undefined
+    });
+    if (timer) clearTimeout(timer);
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    return !!(data && !data.error);
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    return false;
+  }
+}
+async function notifyVkNewOrder(env, order) {
+  if (!env || !env.VK_NOTIFY_TOKEN) return;
+  const ids = vkPeerIds(env);
+  if (!ids.length) return;
+  const text = vkOrderText(order);
+  await Promise.all(ids.map(function (id) {
+    return sendVkMessage(env, id, text).catch(function () { return false; });
+  }));
+}
+
 /* ---------- обработчики ---------- */
 async function handlePost(body, request, env, origin, nowMs) {
   const action = cleanStr(body.action, 32);
@@ -507,6 +562,8 @@ async function handlePost(body, request, env, origin, nowMs) {
     };
     state.orders = [order].concat(state.orders).slice(0, MAX_ORDERS);
     await saveState(env, state);
+    // push-уведомление в VK (не блокирует и не ломает создание заказа при ошибке)
+    try { await notifyVkNewOrder(env, order); } catch (e) {}
     return json({ ok: true, order: order }, 200, origin, env);
   }
 

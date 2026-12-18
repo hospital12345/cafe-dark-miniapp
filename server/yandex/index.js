@@ -34,7 +34,10 @@ function getEnv() {
     ADMIN_PIN: process.env.ADMIN_PIN || '',
     CASHIER_PIN: process.env.CASHIER_PIN || '',
     SESSION_SECRET: process.env.SESSION_SECRET || '',
-    ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || ''
+    ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '',
+    VK_NOTIFY_TOKEN: process.env.VK_NOTIFY_TOKEN || '',
+    VK_NOTIFY_IDS: process.env.VK_NOTIFY_IDS || '',
+    VK_GROUP_ID: process.env.VK_GROUP_ID || ''
   };
 }
 

@@ -18,6 +18,9 @@ window.CAFE_CONFIG = {
   phoneRaw: '+79206437711',
   vk: 'https://vk.com/cafecofe44',
   vkLabel: 'vk.com/cafecofe44',
+  /* Числовой ID сообщества ВК (для кнопки «Включить VK-уведомления» в панели).
+     Например, для vk.com/cafecofe44 — укажите ID из настроек сообщества. */
+  vkGroupId: '',
   workHours: { from: 9, to: 21 },
   workHoursLabel: 'с 09:00 до 21:00',
 
