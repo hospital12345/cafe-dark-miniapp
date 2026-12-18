@@ -326,6 +326,8 @@
     if (!v) return 'assets/img/cheesecake-assorti.webp';
     if (/^(https?:|data:image\/)/i.test(v)) return v;
     if (variant === 'thumb') return 'assets/img/thumbs/' + v + '.webp';
+    if (variant === 'wide') return 'assets/img/wide/' + v + '.webp';
+    if (variant === 'card') return 'assets/img/card/' + v + '.webp';
     return 'assets/img/' + v + '.webp';
   }
   function sanitizeClientOptions(list) {
@@ -1224,7 +1226,7 @@
     return '' +
       '<article class="upsell-card">' +
         '<a class="upsell-link" href="#/item/' + encodeURIComponent(item.id) + '" aria-label="' + esc(item.name) + ', ' + esc(money(item.price)) + ' — подробнее">' +
-          '<img class="upsell-img" src="' + esc(imageUrl(item.thumb || item.img, 'thumb')) + '" width="132" height="96" alt="" loading="lazy" decoding="async">' +
+          '<img class="upsell-img" src="' + esc(imageUrl(item.thumb || item.img, 'card')) + '" width="132" height="96" alt="" loading="lazy" decoding="async">' +
           '<span class="upsell-name">' + esc(item.name) + '</span>' +
           '<span class="upsell-price">' + (item.options && item.options.length ? 'от ' : '') + esc(money(item.price)) + '</span>' +
         '</a>' +
@@ -1433,7 +1435,7 @@
     }
     return '' +
       '<article class="offer-card offer-card--' + (o.type === 'seasonal' ? 'seasonal' : 'promo') + '">' +
-        (hasImg ? '<img class="offer-img" src="' + esc(imageUrl(o.image, 'thumb')) + '" width="260" height="110" alt="" loading="lazy" decoding="async">' : '') +
+        (hasImg ? '<img class="offer-img" src="' + esc(imageUrl(o.image, 'wide')) + '" width="260" height="104" alt="" loading="lazy" decoding="async">' : '') +
         '<div class="offer-body">' +
           '<div class="offer-top">' +
             '<span class="offer-kind">' + esc(kind) + '</span>' +
