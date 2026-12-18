@@ -248,6 +248,14 @@ function resolveMenuItem(id, catalogMenu) {
   if (!item) return null;
   return { name: item.name, price: item.price, groups: staticOptionsToGroups(item.options) };
 }
+const BURGER_IDS = ['burger-beef', 'burger-chicken', 'chickenburger'];
+function isBurgerItem(id, catalogMenu) {
+  const rows = Array.isArray(catalogMenu) ? catalogMenu : [];
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i] && rows[i].id === id) return rows[i].cat === 'burgers';
+  }
+  return BURGER_IDS.indexOf(id) >= 0;
+}
 /* Считает позицию по серверному меню/каталогу; возвращает null при невалидных данных. */
 function priceItem(raw, catalogMenu) {
   if (!raw || typeof raw !== 'object') return null;
@@ -463,7 +471,18 @@ async function handlePost(body, request, env, origin, nowMs) {
       if (!priced) return fail('bad_items', 400, origin, env);
       items.push({ id: priced.id, name: priced.name, opts: priced.opts, qty: priced.qty, price: priced.price, sum: priced.sum });
     }
-    const total = items.reduce(function (sum, it) { return sum + it.sum; }, 0);
+    const subtotal = items.reduce(function (sum, it) { return sum + it.sum; }, 0);
+    // Акция «3=2»: за каждые 3 бургера самый дешёвый из них бесплатно
+    const burgerPrices = [];
+    items.forEach(function (it) {
+      if (!isBurgerItem(it.id, state.catalog.menu)) return;
+      for (let k = 0; k < it.qty; k++) burgerPrices.push(it.price);
+    });
+    burgerPrices.sort(function (a, b) { return a - b; });
+    const freeBurgers = Math.floor(burgerPrices.length / 3);
+    let discount = 0;
+    for (let i = 0; i < freeBurgers; i++) discount += burgerPrices[i];
+    const total = Math.max(0, subtotal - discount);
     const pickup = pickupInfo(src.pickup, nowMs);
     const today = dateKey(moscowParts(nowMs));
     let seq = state.seq.date === today ? state.seq.n : 0;
@@ -478,6 +497,9 @@ async function handlePost(body, request, env, origin, nowMs) {
       name: name,
       phone: phone,
       items: items,
+      subtotal: subtotal,
+      discount: discount,
+      promo: discount > 0 ? '3=2' : '',
       total: total,
       pickup: pickup,
       status: 'new',

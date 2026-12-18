@@ -313,6 +313,41 @@ await test('drinks options: coffee volume, milkshake flavor+topping, tea volume+
   assert.equal(r.data.order.total, 849);
 });
 
+await test('promo 3=2: every third burger cheapest is free, server-calculated discount', async () => {
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const menu = [
+    { id: 'burger-beef', name: 'Бургер с мраморной говядиной большой', cat: 'burgers', price: 350, img: 'burger-beef', hidden: false, options: [] },
+    { id: 'burger-chicken', name: 'Бургер с курицей большой', cat: 'burgers', price: 300, img: 'burger-chicken', hidden: false, options: [] },
+    { id: 'chickenburger', name: 'Чикенбургер', cat: 'burgers', price: 100, img: 'chickenburger', hidden: false, options: [] },
+    { id: 'donut', name: 'Донат в ассортименте', cat: 'desserts', price: 120, img: 'donat-assorti', hidden: false, options: [] }
+  ];
+  const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
+  assert.equal(saved.res.status, 200);
+  const r1 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
+      { id: 'burger-beef', qty: 2 }, { id: 'burger-chicken', qty: 1 }, { id: 'donut', qty: 1 }
+    ] }
+  }, { ip: '10.0.0.20' });
+  assert.equal(r1.res.status, 200, JSON.stringify(r1.data));
+  // 350*2 + 300 + 120 = 1120; cheapest burger 300 free
+  assert.equal(r1.data.order.subtotal, 1120);
+  assert.equal(r1.data.order.discount, 300);
+  assert.equal(r1.data.order.total, 820);
+  assert.equal(r1.data.order.promo, '3=2');
+  const r2 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'chickenburger', qty: 3 }] }
+  }, { ip: '10.0.0.21' });
+  assert.equal(r2.res.status, 200);
+  assert.equal(r2.data.order.discount, 100);
+  assert.equal(r2.data.order.total, 200);
+  // два бургера — скидки нет
+  const r3 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'burger-beef', qty: 2 }] }
+  }, { ip: '10.0.0.22' });
+  assert.equal(r3.data.order.discount, 0);
+  assert.equal(r3.data.order.total, 700);
+});
+
 await test('image upload: admin-only, validates data URL, serves image bytes', async () => {
   const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
   const dataUrl = 'data:image/png;base64,' + png1x1;

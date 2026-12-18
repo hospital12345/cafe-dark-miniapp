@@ -138,6 +138,7 @@
     manageCat: 'all',
     manageQuery: '',
     adminSound: loadJSON(LS.adminSound, true) !== false,
+    promoPick: [],
     surveySending: false,
     checkoutSending: false
   };
@@ -281,6 +282,8 @@
     }).filter(Boolean);
     var total = Number(o.total);
     if (!isFinite(total)) total = items.reduce(function (s, it) { return s + it.sum; }, 0);
+    var discount = Number(o.discount);
+    if (!isFinite(discount) || discount < 0) discount = 0;
     var ps = o.pickup && typeof o.pickup === 'object' ? o.pickup : {};
     var rawStatus = STATUS[o.status] ? o.status : 'new';
     var history = (Array.isArray(o.history) ? o.history : []).slice(-40).map(function (h) {
@@ -298,6 +301,8 @@
       name: String(o.name == null ? '' : o.name).slice(0, 60),
       phone: String(o.phone == null ? '' : o.phone).slice(0, 25),
       items: items,
+      discount: discount,
+      promo: o.promo ? String(o.promo).slice(0, 40) : '',
       total: total,
       pickup: {
         mode: ps.mode === 'slot' ? 'slot' : 'asap',
@@ -938,6 +943,41 @@
         window.speechSynthesis.speak(u);
       }
     } catch (e) {}
+    try { syncNewOrderRing(false); } catch (e) {}
+  }
+  /* Повторяющийся звуковой сигнал, пока есть непринятые заказы (статус «new»):
+     играет каждые ~4 секунды, пока кассир не возьмёт заказ в работу
+     или не отменит его; только на экране «Заказы» панели сотрудников. */
+  var newOrderRingTimer = null;
+  function hasPendingNewOrders() {
+    var list = state.adminOrders || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && orderStatus(list[i]) === 'new') return true;
+    }
+    return false;
+  }
+  function shouldRingNewOrders() {
+    return !!(apiConfigured() && state.adminAuthed && state.adminToken && state.adminSound &&
+      state.route.name === 'admin' && !document.hidden && state.adminOrdersLoaded && hasPendingNewOrders());
+  }
+  function stopNewOrderRing() {
+    if (newOrderRingTimer) { clearTimeout(newOrderRingTimer); newOrderRingTimer = null; }
+  }
+  function scheduleNewOrderRing(delay) {
+    stopNewOrderRing();
+    if (!shouldRingNewOrders()) return;
+    newOrderRingTimer = setTimeout(function tick() {
+      newOrderRingTimer = null;
+      if (!shouldRingNewOrders()) return;
+      try { playChime(); } catch (e) {}
+      try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
+      newOrderRingTimer = setTimeout(tick, 4000);
+    }, delay || 4000);
+  }
+  function syncNewOrderRing(immediate) {
+    if (!shouldRingNewOrders()) { stopNewOrderRing(); return; }
+    if (immediate && !newOrderRingTimer) { try { playChime(); } catch (e) {} }
+    if (!newOrderRingTimer) scheduleNewOrderRing(4000);
   }
   function stopPolling() {
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
@@ -976,6 +1016,7 @@
     state.adminLoading = false;
     state.adminDataSig = '';
     state.adminPendingStatus = {};
+    stopNewOrderRing();
     stopPolling();
     try {
       sessionStorage.removeItem('cafe_admin_token');
@@ -1030,8 +1071,14 @@
       if (changed) rerenderKeepScroll(['admin', 'admin-stats', 'admin-surveys', 'admin-manage']);
       // звук и всплывающее объявление — только на экране заказов панели,
       // не на экране ввода кода, не в статистике/управлении и не в других разделах
-      if (fresh.length && state.route.name === 'admin' && state.adminAuthed && state.adminToken === reqToken && !document.hidden) {
+      var onAdminScreen = state.route.name === 'admin' && state.adminAuthed && state.adminToken === reqToken && !document.hidden;
+      if (fresh.length && onAdminScreen) {
         announceNewOrders(fresh);
+      } else if (onAdminScreen) {
+        // если на экране заказов есть непринятые заказы — поддерживаем повторный сигнал
+        syncNewOrderRing(true);
+      } else {
+        stopNewOrderRing();
       }
     }).catch(function (err) {
       if (state.adminToken !== reqToken) return;
@@ -1069,6 +1116,7 @@
   }
   function syncRouteData() {
     var name = state.route.name;
+    stopNewOrderRing();
     if (name === 'menu' || name === 'home') {
       loadCatalogFromApi();
     }
@@ -1245,11 +1293,25 @@
     });
     return out;
   }
+  function promoDiscountForPrices(prices) {
+    var sorted = prices.slice().sort(function (a, b) { return a - b; });
+    var freeCount = Math.floor(sorted.length / 3);
+    var discount = 0;
+    for (var i = 0; i < freeCount; i++) discount += sorted[i];
+    return discount;
+  }
   function totals() {
     var lines = cartLines();
     var subtotal = 0;
-    lines.forEach(function (l) { subtotal += l.sum; });
-    return { lines: lines, subtotal: subtotal, total: subtotal };
+    var burgerPrices = [];
+    lines.forEach(function (l) {
+      subtotal += l.sum;
+      if (l.item && l.item.cat === 'burgers') {
+        for (var k = 0; k < l.qty; k++) burgerPrices.push(l.price);
+      }
+    });
+    var discount = promoDiscountForPrices(burgerPrices);
+    return { lines: lines, subtotal: subtotal, discount: discount, total: Math.max(0, subtotal - discount), freeBurgers: Math.floor(burgerPrices.length / 3) };
   }
   function addToCart(id, qty, opts) {
     var item = CAFE.getItem(id);
@@ -1570,9 +1632,10 @@
     return items.map(function (it, i) { return dishCardHTML(it, i); }).join('');
   }
 
-  function offerCardHTML(o) {
+  function offerCardHTML(o, clickable) {
     var kind = o.type === 'seasonal' ? 'Сезонное' : 'Акция';
     var hasImg = !!o.image;
+    var isPromo3 = !!clickable && o.id === 'offer-3for2';
     var priceRow = '';
     if (o.price > 0) {
       priceRow = '<div class="offer-prices">' +
@@ -1581,7 +1644,8 @@
       '</div>';
     }
     return '' +
-      '<article class="offer-card offer-card--' + (o.type === 'seasonal' ? 'seasonal' : 'promo') + '">' +
+      '<article class="offer-card offer-card--' + (o.type === 'seasonal' ? 'seasonal' : 'promo') + (isPromo3 ? ' offer-card--clickable' : '') + '"' +
+        (isPromo3 ? ' data-action="open-promo" role="button" tabindex="0" aria-label="' + esc(o.title) + ' — выбрать бургеры"' : '') + '>' +
         (hasImg ? '<img class="offer-img" src="' + esc(imageUrl(o.image, 'wide')) + '" width="260" height="104" alt="" loading="lazy" decoding="async">' : '') +
         '<div class="offer-body">' +
           '<div class="offer-top">' +
@@ -1592,6 +1656,7 @@
           (o.subtitle ? '<p class="offer-sub">' + esc(o.subtitle) + '</p>' : '') +
           (o.description ? '<p class="offer-desc">' + esc(o.description) + '</p>' : '') +
           priceRow +
+          (isPromo3 ? '<span class="offer-cta">Собрать 3 бургера ' + icon('arrow') + '</span>' : '') +
         '</div>' +
       '</article>';
   }
@@ -1601,8 +1666,65 @@
     return '' +
       '<section class="offers" aria-label="Акции и сезонные предложения">' +
         '<div class="offers-head"><h2 class="offers-title">Акции и сезонные предложения</h2></div>' +
-        '<div class="offers-row">' + list.map(offerCardHTML).join('') + '</div>' +
+        '<div class="offers-row">' + list.map(function (o) { return offerCardHTML(o, true); }).join('') + '</div>' +
       '</section>';
+  }
+  function promoBurgerItems() {
+    return (CAFE.data.items || []).filter(function (it) { return it && it.cat === 'burgers' && !it.hidden; });
+  }
+  function openPromoSheet() {
+    var burgers = promoBurgerItems();
+    var pick = (Array.isArray(state.promoPick) ? state.promoPick : []).filter(function (id) {
+      return burgers.some(function (b) { return b.id === id; });
+    }).slice(0, 3);
+    state.promoPick = pick;
+    var counts = {};
+    pick.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; });
+    var prices = pick.map(function (id) { var b = CAFE.getItem(id); return b ? b.price : 0; });
+    var subtotal = prices.reduce(function (sum, p) { return sum + p; }, 0);
+    var discount = pick.length === 3 ? Math.min.apply(null, prices) : 0;
+    var total = Math.max(0, subtotal - discount);
+    var full = pick.length >= 3;
+    var buttons = burgers.map(function (b) {
+      var c = counts[b.id] || 0;
+      return '<button type="button" class="promo-burger' + (c ? ' is-picked' : '') + '" data-action="promo-add-burger" data-id="' + esc(b.id) + '"' + (full ? ' disabled' : '') + '>' +
+        '<img src="' + esc(imageUrl(b.thumb || b.img, 'thumb')) + '" width="52" height="52" alt="" loading="lazy" decoding="async">' +
+        '<span class="promo-burger-text"><span class="promo-burger-name">' + esc(b.name) + '</span><span class="promo-burger-price">' + esc(money(b.price)) + '</span></span>' +
+        (c ? '<span class="promo-burger-count">×' + c + '</span>' : '<span class="promo-burger-plus">' + icon('plus') + '</span>') +
+      '</button>';
+    }).join('');
+    var slots = '';
+    for (var i = 0; i < 3; i++) {
+      if (pick[i]) {
+        var bi = CAFE.getItem(pick[i]);
+        slots += '<button type="button" class="promo-slot promo-slot--filled" data-action="promo-remove-burger" data-index="' + i + '" aria-label="Убрать ' + esc(bi ? bi.name : 'бургер') + '">' +
+          '<span>' + esc(bi ? bi.name : '') + '</span><span class="promo-slot-x">' + icon('close') + '</span></button>';
+      } else {
+        slots += '<span class="promo-slot promo-slot--empty">Бургер ' + (i + 1) + '</span>';
+      }
+    }
+    var summary;
+    if (pick.length) {
+      summary = '<div class="promo-summary">' +
+        '<div class="promo-sum-row"><span>Сумма</span><span>' + esc(money(subtotal)) + '</span></div>' +
+        (discount > 0
+          ? '<div class="promo-sum-row promo-sum-row--discount"><span>Скидка 3=2 (третий бесплатно)</span><span>−' + esc(money(discount)) + '</span></div>' +
+            '<div class="promo-sum-row promo-sum-row--total"><span>Итого</span><strong>' + esc(money(total)) + '</strong></div>'
+          : '<div class="promo-hint">Добавьте ещё ' + (3 - pick.length) + ' ' + plural(3 - pick.length, 'бургер', 'бургера', 'бургеров') + ' — и самый дешёвый станет бесплатным.</div>') +
+      '</div>';
+    } else {
+      summary = '<p class="promo-hint">Нажмите на три бургера — самый дешёвый из них мы сделаем бесплатным.</p>';
+    }
+    openSheet(
+      sheetHeader('Акция 3=2', 'Любые 3 бургера — третий (самый дешёвый) бесплатно') +
+      '<div class="promo-sheet">' +
+        '<div class="promo-slots" aria-label="Выбранные бургеры">' + slots + '</div>' +
+        '<div class="promo-burgers">' + buttons + '</div>' +
+        summary +
+        '<button type="button" class="btn btn-cream btn-block" data-action="promo-add-cart"' + (full ? '' : ' disabled') + '>' + (full ? 'Добавить в корзину · ' + esc(money(total)) : 'Выберите 3 бургера') + '</button>' +
+        '<button type="button" class="sheet-cancel" data-close-sheet>Закрыть</button>' +
+      '</div>'
+    );
   }
 
   function menuHTML(params) {
@@ -1759,6 +1881,7 @@
           (suggestions.length ? '<div class="cart-upsell">' + upsellHTML('Добавить к заказу', 'популярное дополнение', suggestions) + '</div>' : '') +
           '<div class="cart-foot">' +
             pickupHTML() +
+            (t.discount > 0 ? '<div class="cart-promo-note">Акция 3=2: скидка −' + esc(money(t.discount)) + '</div>' : '') +
             '<div class="cart-total">' +
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
@@ -2034,7 +2157,9 @@
           '<div class="admin-meta">' +
             '<span class="admin-meta-item">' + icon('clock') + esc(p.label || '—') + '</span>' + contact +
           '</div>' +
-          '<div class="admin-items">' + items + '</div>' +
+          '<div class="admin-items">' + items +
+            (o.discount > 0 ? '<div class="admin-item admin-item--discount"><span>Акция 3=2</span><span>−' + esc(money(o.discount)) + '</span></div>' : '') +
+          '</div>' +
           '<div class="admin-total"><span>Итого</span><b>' + esc(money(o.total)) + '</b></div>' +
           hist +
         '</div>' +
@@ -2963,6 +3088,8 @@
       state.adminPendingStatus[id] = status;
       haptic('medium');
       rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
+      // если приняли/отменили последний новый заказ — сигнал прекращаем
+      try { syncNewOrderRing(false); } catch (e0) {}
       apiRequest({ action: 'status', id: id, status: status }).then(function (data) {
         var clean = sanitizeOrder(data && data.order);
         if (clean) {
@@ -2974,6 +3101,7 @@
           haptic('light');
           rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
           toast('Заказ ' + orderCode(clean) + ' — ' + statusLabel(status, true).toLowerCase());
+          try { syncNewOrderRing(false); } catch (e0) {}
         }
       }).catch(function (err) {
         if (state.adminPendingStatus) delete state.adminPendingStatus[id];
@@ -2983,6 +3111,7 @@
         });
         state.adminDataSig = '';
         rerenderKeepScroll(['admin', 'admin-stats', 'orders']);
+        try { syncNewOrderRing(true); } catch (e0) {}
         if (err && (err.status === 401 || err.code === 'unauthorized')) adminSessionExpired();
         else toast(apiUserMessage(err, 'Не удалось обновить статус'));
       });
@@ -3102,6 +3231,9 @@
         var readyNote = st === 'ready'
           ? '<div class="order-ready">Заказ готов — покажите номер на кассе</div>'
           : (st === 'canceled' ? '' : '');
+        var discountLine = o.discount > 0
+          ? '<div class="order-line order-line--discount"><span>Акция 3=2</span><span>−' + esc(money(o.discount)) + '</span></div>'
+          : '';
         return '' +
           '<article class="order-card order-card--' + st + '">' +
             '<div class="order-head">' +
@@ -3111,7 +3243,7 @@
             '<div class="order-date">' + esc(formatOrderDate(o.createdAt)) + '</div>' +
             (o.pickup && o.pickup.label ? '<div class="order-pickup">Самовывоз · ' + esc(o.pickup.label) + '</div>' : '') +
             readyNote +
-            '<div class="order-lines">' + lines + '</div>' +
+            '<div class="order-lines">' + lines + discountLine + '</div>' +
             '<div class="order-total"><span>Итого</span><span>' + esc(money(o.total)) + '</span></div>' +
           '</article>';
       }).join('') + '</div>';
@@ -3310,7 +3442,9 @@
     }).join('');
     openSheet(
       sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address) + '<br>Забрать: ' + esc(pickupOrderInfo().sheet)) +
-      '<div class="sheet-lines">' + lines + '</div>' +
+      '<div class="sheet-lines">' + lines +
+        (t.discount > 0 ? '<div class="sheet-line sheet-line--discount"><span>Акция 3=2 (третий бесплатно)</span><span>−' + esc(money(t.discount)) + '</span></div>' : '') +
+      '</div>' +
       '<div class="sheet-total"><span>Итого</span><strong>' + esc(money(t.total)) + '</strong></div>' +
       '<p class="sheet-note sheet-note--code">После оформления вы получите номер заказа — покажите его на кассе.</p>' +
       '<form id="checkout-form" novalidate>' +
@@ -3636,6 +3770,9 @@
       name: name.slice(0, 60),
       phone: phone.slice(0, 20),
       items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, opts: l.label, qty: l.qty, price: l.price, sum: l.sum }; }),
+      subtotal: t.subtotal,
+      discount: t.discount,
+      promo: t.discount > 0 ? '3=2' : '',
       total: t.total,
       pickup: pickup,
       status: 'new',
@@ -4060,6 +4197,42 @@
         haptic('light');
         break;
       }
+      case 'open-promo': {
+        state.promoPick = [];
+        haptic('light');
+        openPromoSheet();
+        break;
+      }
+      case 'promo-add-burger': {
+        var promoId = el.getAttribute('data-id');
+        if (promoId && Array.isArray(state.promoPick) && state.promoPick.length < 3) {
+          state.promoPick.push(promoId);
+          haptic('light');
+          openPromoSheet();
+        }
+        break;
+      }
+      case 'promo-remove-burger': {
+        var promoIdx = parseInt(el.getAttribute('data-index'), 10);
+        if (Array.isArray(state.promoPick) && isFinite(promoIdx) && promoIdx >= 0 && promoIdx < state.promoPick.length) {
+          state.promoPick.splice(promoIdx, 1);
+          haptic('light');
+          openPromoSheet();
+        }
+        break;
+      }
+      case 'promo-add-cart': {
+        if (Array.isArray(state.promoPick) && state.promoPick.length === 3) {
+          var promoPicks = state.promoPick.slice();
+          promoPicks.forEach(function (pid) { addToCart(pid, 1); });
+          state.promoPick = [];
+          closeSheet();
+          haptic('medium');
+          toast('Акция 3=2 добавлена в корзину');
+          location.hash = '#/cart';
+        }
+        break;
+      }
       case 'manage-tab': {
         state.manageTab = el.getAttribute('data-tab') === 'menu' ? 'menu' : 'offers';
         haptic('light');
@@ -4159,6 +4332,9 @@
         if (state.adminSound) {
           unlockAnnouncements();
           try { playChime(); } catch (e) {}
+          try { syncNewOrderRing(false); } catch (e) {}
+        } else {
+          stopNewOrderRing();
         }
         toast(state.adminSound ? 'Звук объявлений включён' : 'Звук объявлений выключен');
         var soundBtn = document.querySelector('[data-action="admin-toggle-sound"]');
@@ -4166,6 +4342,7 @@
         break;
       }
       case 'admin-logout': {
+        stopNewOrderRing();
         stopPolling();
         state.adminAuthed = false;
         state.adminToken = '';
@@ -4314,6 +4491,7 @@
 
   function handleRouteChange() {
     if (location.hash === state.renderedHash) return;
+    stopNewOrderRing();
     stopPolling();
     closeSheet();
     if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
@@ -4357,16 +4535,18 @@
     if (!splash) return;
     var fill = document.getElementById('splash-fill');
     var sub = document.getElementById('splash-sub');
-    var urls = ['assets/img/logo.webp', 'assets/img/hero.webp'];
+    var urls = [];
+    function addUrl(u) { if (u && urls.indexOf(u) < 0) urls.push(u); }
+    ['assets/img/logo.webp', 'assets/img/hero.webp', 'assets/img/interior.webp',
+      'assets/img/leaves.webp', 'assets/img/leaves-2.webp', 'assets/img/steam.jpg', 'assets/img/bokeh.jpg'].forEach(addUrl);
     (CAFE.data.items || []).forEach(function (it) {
       if (!it) return;
-      var u = imageUrl(it.thumb || it.img, 'thumb');
-      if (u && urls.indexOf(u) < 0) urls.push(u);
+      addUrl(imageUrl(it.thumb || it.img, 'thumb'));
+      addUrl(imageUrl(it.img)); // большие фото для карточки товара
     });
     (state.offers || []).forEach(function (o) {
       if (!o || !o.image) return;
-      var u = imageUrl(o.image, 'wide');
-      if (u && urls.indexOf(u) < 0) urls.push(u);
+      addUrl(imageUrl(o.image, 'wide'));
     });
     var total = urls.length, done = 0, finished = false;
     var startedAt = Date.now();
@@ -4404,8 +4584,8 @@
       img.onerror = onDone;
       img.src = u;
     });
-    // страховка: даже на очень медленной сети не держим экран загрузки дольше 5,5 с
-    setTimeout(finish, 5500);
+    // страховка: даже на очень медленной сети не держим экран загрузки дольше 8 с
+    setTimeout(finish, 8000);
   }
 
   /* ---------- старт ---------- */
@@ -4424,7 +4604,7 @@
   document.addEventListener('pointerdown', unlockIfStaff, { passive: true });
   document.addEventListener('keydown', unlockIfStaff);
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) return;
+    if (document.hidden) { stopNewOrderRing(); return; }
     if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken) {
       unlockAnnouncements();
       loadAdminState();
