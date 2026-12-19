@@ -313,7 +313,7 @@ await test('drinks options: coffee volume, milkshake flavor+topping, tea volume+
   assert.equal(r.data.order.total, 849);
 });
 
-await test('promo 3=2: every third burger makes Chickenburger free, server-calculated discount', async () => {
+await test('promo 3=2: Chickenburger is mandatory and free in every 3-burger set', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
     { id: 'burger-beef', name: 'Бургер с мраморной говядиной большой', cat: 'burgers', price: 350, img: 'burger-beef', hidden: false, options: [] },
@@ -323,16 +323,27 @@ await test('promo 3=2: every third burger makes Chickenburger free, server-calcu
   ];
   const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
   assert.equal(saved.res.status, 200);
-  const r1 = await call('POST', '/api', {
+  // 3 бургера без Чикенбургера — акция не действует
+  const rNoChicken = await call('POST', '/api', {
     action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
       { id: 'burger-beef', qty: 2 }, { id: 'burger-chicken', qty: 1 }, { id: 'donut', qty: 1 }
     ] }
   }, { ip: '10.0.0.20' });
+  assert.equal(rNoChicken.res.status, 200, JSON.stringify(rNoChicken.data));
+  assert.equal(rNoChicken.data.order.subtotal, 1120);
+  assert.equal(rNoChicken.data.order.discount, 0);
+  assert.equal(rNoChicken.data.order.total, 1120);
+  assert.equal(rNoChicken.data.order.promo, '');
+  // 2 любых бургера + Чикенбургер + донат: 350*2 + 100 + 120 = 920; Чикенбургер (100) бесплатно
+  const r1 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
+      { id: 'burger-beef', qty: 2 }, { id: 'chickenburger', qty: 1 }, { id: 'donut', qty: 1 }
+    ] }
+  }, { ip: '10.0.0.24' });
   assert.equal(r1.res.status, 200, JSON.stringify(r1.data));
-  // 350*2 + 300 + 120 = 1120; Chickenburger (100) free per each 3 burgers
-  assert.equal(r1.data.order.subtotal, 1120);
+  assert.equal(r1.data.order.subtotal, 920);
   assert.equal(r1.data.order.discount, 100);
-  assert.equal(r1.data.order.total, 1020);
+  assert.equal(r1.data.order.total, 820);
   assert.equal(r1.data.order.promo, '3=2');
   const r2 = await call('POST', '/api', {
     action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'chickenburger', qty: 3 }] }
@@ -346,6 +357,26 @@ await test('promo 3=2: every third burger makes Chickenburger free, server-calcu
   }, { ip: '10.0.0.22' });
   assert.equal(r3.data.order.discount, 0);
   assert.equal(r3.data.order.total, 700);
+  // 4 бургера, но только 1 Чикенбургер — скидка только за один набор
+  const r4 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
+      { id: 'burger-beef', qty: 3 }, { id: 'chickenburger', qty: 1 }
+    ] }
+  }, { ip: '10.0.0.25' });
+  assert.equal(r4.res.status, 200);
+  assert.equal(r4.data.order.subtotal, 1150);
+  assert.equal(r4.data.order.discount, 100);
+  assert.equal(r4.data.order.total, 1050);
+  // 3 обычных + 3 Чикенбургера = два набора, скидка 200
+  const r5 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
+      { id: 'burger-beef', qty: 3 }, { id: 'chickenburger', qty: 3 }
+    ] }
+  }, { ip: '10.0.0.26' });
+  assert.equal(r5.res.status, 200);
+  assert.equal(r5.data.order.subtotal, 1350);
+  assert.equal(r5.data.order.discount, 200);
+  assert.equal(r5.data.order.total, 1150);
 });
 
 await test('vk notifications: new order sends community message to configured staff ids', async () => {

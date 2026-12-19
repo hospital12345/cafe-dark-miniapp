@@ -1340,16 +1340,22 @@
     var lines = cartLines();
     var subtotal = 0;
     var burgerCount = 0;
+    var chickenCount = 0;
     lines.forEach(function (l) {
       subtotal += l.sum;
-      if (l.item && l.item.cat === 'burgers') burgerCount += l.qty;
+      if (l.item && l.item.cat === 'burgers') {
+        burgerCount += l.qty;
+        if (l.item.id === 'chickenburger') chickenCount += l.qty;
+      }
     });
-    // Акция 3=2: за каждые 3 бургера третий — Чикенбургер — бесплатно
+    // Акция 3=2: в каждом наборе из 3 бургеров обязателен Чикенбургер — он и бесплатный
     var chicken = CAFE.getItem('chickenburger');
     var chickenPrice = chicken && chicken.price ? chicken.price : 100;
-    var freeBurgers = Math.floor(burgerCount / 3);
+    var sets = Math.floor(burgerCount / 3);
+    var freeBurgers = Math.min(sets, chickenCount);
     var discount = freeBurgers * chickenPrice;
-    return { lines: lines, subtotal: subtotal, discount: discount, total: Math.max(0, subtotal - discount), freeBurgers: freeBurgers };
+    var missingChicken = Math.max(0, sets - freeBurgers);
+    return { lines: lines, subtotal: subtotal, discount: discount, total: Math.max(0, subtotal - discount), freeBurgers: freeBurgers, missingChicken: missingChicken };
   }
   function addToCart(id, qty, opts) {
     var item = CAFE.getItem(id);
@@ -1725,7 +1731,7 @@
           (o.subtitle ? '<p class="offer-sub">' + esc(o.subtitle) + '</p>' : '') +
           (o.description ? '<p class="offer-desc">' + esc(o.description) + '</p>' : '') +
           priceRow +
-          (isPromo3 ? '<span class="offer-cta">Собрать 3 бургера ' + icon('arrow') + '</span>' : '') +
+          (isPromo3 ? '<span class="offer-cta">Собрать набор 3=2 ' + icon('arrow') + '</span>' : '') +
         '</div>' +
       '</article>';
   }
@@ -1753,14 +1759,20 @@
     var subtotal = prices.reduce(function (sum, p) { return sum + p; }, 0);
     var chickenItem = CAFE.getItem('chickenburger');
     var chickenPrice = chickenItem && chickenItem.price ? chickenItem.price : 100;
-    var discount = pick.length === 3 ? chickenPrice : 0;
-    var total = Math.max(0, subtotal - discount);
     var full = pick.length >= 3;
+    var hasChicken = pick.indexOf('chickenburger') >= 0;
+    // Чикенбургер обязателен в наборе — без него скидки нет
+    var needChicken = !full && !hasChicken && pick.length === 2;
+    var valid = full && hasChicken;
+    var discount = valid ? chickenPrice : 0;
+    var total = Math.max(0, subtotal - discount);
     var buttons = burgers.map(function (b) {
       var c = counts[b.id] || 0;
-      return '<button type="button" class="promo-burger' + (c ? ' is-picked' : '') + '" data-action="promo-add-burger" data-id="' + esc(b.id) + '"' + (full ? ' disabled' : '') + '>' +
+      var isChicken = b.id === 'chickenburger';
+      var blocked = full || (needChicken && !isChicken);
+      return '<button type="button" class="promo-burger' + (c ? ' is-picked' : '') + (needChicken && isChicken ? ' is-required' : '') + '" data-action="promo-add-burger" data-id="' + esc(b.id) + '"' + (blocked ? ' disabled' : '') + '>' +
         '<img src="' + esc(imageUrl(b.thumb || b.img, 'thumb')) + '" width="52" height="52" alt="" loading="lazy" decoding="async">' +
-        '<span class="promo-burger-text"><span class="promo-burger-name">' + esc(b.name) + '</span><span class="promo-burger-price">' + esc(money(b.price)) + '</span></span>' +
+        '<span class="promo-burger-text"><span class="promo-burger-name">' + esc(b.name) + '</span><span class="promo-burger-price">' + esc(money(b.price)) + (isChicken ? ' · обязателен' : '') + '</span></span>' +
         (c ? '<span class="promo-burger-count">×' + c + '</span>' : '<span class="promo-burger-plus">' + icon('plus') + '</span>') +
       '</button>';
     }).join('');
@@ -1781,18 +1793,20 @@
         (discount > 0
           ? '<div class="promo-sum-row promo-sum-row--discount"><span>Скидка 3=2 (Чикенбургер бесплатно)</span><span>−' + esc(money(discount)) + '</span></div>' +
             '<div class="promo-sum-row promo-sum-row--total"><span>Итого</span><strong>' + esc(money(total)) + '</strong></div>'
-          : '<div class="promo-hint">Добавьте ещё ' + (3 - pick.length) + ' ' + plural(3 - pick.length, 'бургер', 'бургера', 'бургеров') + ' — третий Чикенбургер бесплатно.</div>') +
+          : needChicken
+            ? '<div class="promo-hint">Остался Чикенбургер — он бесплатно.</div>'
+            : '<div class="promo-hint">Добавьте ещё ' + (3 - pick.length) + ' ' + plural(3 - pick.length, 'бургер', 'бургера', 'бургеров') + ' — третий Чикенбургер бесплатно.</div>') +
       '</div>';
     } else {
-      summary = '<p class="promo-hint">Нажмите на три бургера — третий Чикенбургер бесплатно.</p>';
+      summary = '<p class="promo-hint">Выберите два любых бургера — третий Чикенбургер бесплатно.</p>';
     }
     openSheet(
-      sheetHeader('Акция 3=2', 'Любые 3 бургера — третий Чикенбургер бесплатно') +
+      sheetHeader('Акция 3=2', 'Два любых бургера + Чикенбургер бесплатно') +
       '<div class="promo-sheet">' +
         '<div class="promo-slots" aria-label="Выбранные бургеры">' + slots + '</div>' +
         '<div class="promo-burgers">' + buttons + '</div>' +
         summary +
-        '<button type="button" class="btn btn-cream btn-block" data-action="promo-add-cart"' + (full ? '' : ' disabled') + '>' + (full ? 'Добавить в корзину · ' + esc(money(total)) : 'Выберите 3 бургера') + '</button>' +
+        '<button type="button" class="btn btn-cream btn-block" data-action="promo-add-cart"' + (valid ? '' : ' disabled') + '>' + (valid ? 'Добавить в корзину · ' + esc(money(total)) : needChicken ? 'Выберите Чикенбургер' : 'Выберите 3 бургера') + '</button>' +
         '<button type="button" class="sheet-cancel" data-close-sheet>Закрыть</button>' +
       '</div>'
     );
@@ -1953,6 +1967,7 @@
           '<div class="cart-foot">' +
             pickupHTML() +
             (t.discount > 0 ? '<div class="cart-promo-note">Акция 3=2: Чикенбургер бесплатно −' + esc(money(t.discount)) + '</div>' : '') +
+            (t.missingChicken > 0 ? '<div class="cart-promo-note">Акция 3=2: в наборе обязателен Чикенбургер — добавьте его в заказ, и он будет бесплатным</div>' : '') +
             '<div class="cart-total">' +
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
@@ -4276,6 +4291,11 @@
       case 'promo-add-burger': {
         var promoId = el.getAttribute('data-id');
         if (promoId && Array.isArray(state.promoPick) && state.promoPick.length < 3) {
+          // Чикенбургер обязателен в наборе 3=2: третьим можно выбрать только его
+          if (state.promoPick.length === 2 && state.promoPick.indexOf('chickenburger') < 0 && promoId !== 'chickenburger') {
+            toast('В наборе 3=2 обязателен Чикенбургер');
+            break;
+          }
           state.promoPick.push(promoId);
           haptic('light');
           openPromoSheet();
@@ -4292,7 +4312,7 @@
         break;
       }
       case 'promo-add-cart': {
-        if (Array.isArray(state.promoPick) && state.promoPick.length === 3) {
+        if (Array.isArray(state.promoPick) && state.promoPick.length === 3 && state.promoPick.indexOf('chickenburger') >= 0) {
           var promoPicks = state.promoPick.slice();
           promoPicks.forEach(function (pid) { addToCart(pid, 1); });
           state.promoPick = [];

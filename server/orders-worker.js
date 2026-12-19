@@ -533,14 +533,17 @@ async function handlePost(body, request, env, origin, nowMs) {
       items.push({ id: priced.id, name: priced.name, opts: priced.opts, qty: priced.qty, price: priced.price, sum: priced.sum });
     }
     const subtotal = items.reduce(function (sum, it) { return sum + it.sum; }, 0);
-    // Акция «3=2»: за каждые 3 бургера третий — Чикенбургер — бесплатно
+    // Акция «3=2»: в каждом наборе из 3 бургеров обязателен Чикенбургер — он и бесплатный
     let burgerCount = 0;
+    let chickenCount = 0;
     items.forEach(function (it) {
-      if (isBurgerItem(it.id, state.catalog.menu)) burgerCount += it.qty;
+      if (!isBurgerItem(it.id, state.catalog.menu)) return;
+      burgerCount += it.qty;
+      if (it.id === 'chickenburger') chickenCount += it.qty;
     });
-    const freeBurgers = Math.floor(burgerCount / 3);
     const chicken = resolveMenuItem('chickenburger', state.catalog.menu);
     const chickenPrice = chicken && chicken.price ? chicken.price : 100;
+    const freeBurgers = Math.min(Math.floor(burgerCount / 3), chickenCount);
     const discount = freeBurgers * chickenPrice;
     const total = Math.max(0, subtotal - discount);
     const pickup = pickupInfo(src.pickup, nowMs);
