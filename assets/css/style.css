@@ -3019,6 +3019,111 @@ a.admin-tab:hover { color: var(--text); border-color: var(--line-strong); }
   .pdp-title { font-size: 36px; }
 }
 
+/* ---------- Режим работы: карточка, уведомление в корзине, редактор ---------- */
+.hours-card {
+  margin-top: 22px;
+  padding: 16px 16px 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(242, 226, 202, 0.14);
+  background: linear-gradient(180deg, rgba(50, 42, 33, 0.58) 0%, rgba(26, 22, 17, 0.66) 100%);
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 240, 220, 0.08);
+}
+.hours-card--about { margin-top: 24px; }
+.hours-head { display: flex; align-items: flex-start; gap: 12px; }
+.hours-ico {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #2e2820 0%, #191611 100%);
+  border: 1px solid rgba(242, 226, 202, 0.14);
+  color: var(--cream-hi);
+}
+.hours-ico svg { width: 19px; height: 19px; }
+.hours-head-text { min-width: 0; flex: 1 1 auto; }
+.hours-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--cream-hi);
+}
+.hours-status { margin: 4px 0 0; font-size: 13px; line-height: 1.4; font-weight: 500; }
+.hours-status.is-open, .contact-hours-status.is-open { color: #b9d6a6; }
+.hours-status.is-closed, .contact-hours-status.is-closed { color: #e0b08e; }
+.hours-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 13px; padding-top: 12px; border-top: 1px solid rgba(242, 226, 202, 0.1); }
+.hours-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-size: 14px; line-height: 1.35; }
+.hours-days { color: var(--text-soft); }
+.hours-time { color: var(--cream-hi); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hours-note-text { margin: 12px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.contact-hours { margin-top: 4px; }
+.contact-hours-status { display: block; font-size: 13px; line-height: 1.4; margin-top: 4px; font-weight: 500; }
+.hours-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 14px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 1px solid rgba(242, 226, 202, 0.12);
+  background: rgba(35, 30, 23, 0.6);
+  color: var(--text-soft);
+}
+.hours-note--open { border-color: rgba(185, 214, 166, 0.22); }
+.hours-note--closed { border-color: rgba(224, 176, 142, 0.3); color: #f0cfb4; }
+.hours-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #e0b08e;
+  box-shadow: 0 0 0 3px rgba(224, 176, 142, 0.14);
+}
+.hours-note--open .hours-dot { background: #b9d6a6; box-shadow: 0 0 0 3px rgba(185, 214, 166, 0.14); }
+.hours-footnote { margin: 9px 0 0; text-align: center; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.hours-form { display: flex; flex-direction: column; gap: 12px; }
+.hours-form-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.hours-edit-list { display: flex; flex-direction: column; gap: 7px; }
+.hours-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(242, 226, 202, 0.1);
+  background: rgba(42, 36, 28, 0.55);
+}
+.hours-edit-day { display: inline-flex; align-items: center; gap: 8px; min-width: 122px; font-size: 13.5px; color: var(--text); cursor: pointer; }
+.hours-edit-day input { width: 16px; height: 16px; accent-color: #e4d4bc; }
+.hours-edit-times { display: flex; align-items: center; gap: 6px; }
+.hours-edit-times input[type="time"] {
+  height: 36px;
+  width: 92px;
+  padding: 0 7px;
+  border-radius: 10px;
+  border: 1px solid rgba(242, 226, 202, 0.16);
+  background: linear-gradient(180deg, #14110d 0%, #1b1712 100%);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  color-scheme: dark;
+  outline: none;
+}
+.hours-edit-times input[type="time"]:focus { border-color: rgba(240, 220, 192, 0.5); }
+.hours-edit-times input[type="time"]:disabled { opacity: 0.35; }
+.hours-edit-sep { color: var(--muted); font-size: 13px; }
+@media (max-width: 360px) {
+  .hours-edit-day { min-width: 102px; font-size: 12.5px; }
+  .hours-edit-times input[type="time"] { width: 82px; padding: 0 4px; }
+}
+
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

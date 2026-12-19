@@ -126,6 +126,80 @@
     } catch (e) {}
   }
 
+  /* ---------- режим работы (индекс 0 — воскресенье, 1 — понедельник, …, 6 — суббота) ---------- */
+  var DAY_SHORT = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  var DAY_NAMES_PREP = ['в воскресенье', 'в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу'];
+  var DAY_NAMES_CAP_PREP = ['В воскресенье', 'В понедельник', 'Во вторник', 'В среду', 'В четверг', 'В пятницу', 'В субботу'];
+  var DAY_NAMES_FULL = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
+  var FALLBACK_WORK_HOURS = [
+    { open: '12:00', close: '18:00' }, // воскресенье
+    { open: '16:00', close: '21:00' }, // понедельник
+    { open: '16:00', close: '21:00' }, // вторник
+    { open: '16:00', close: '21:00' }, // среда
+    { open: '16:00', close: '21:00' }, // четверг
+    { open: '16:00', close: '21:00' }, // пятница
+    { open: '10:00', close: '18:00' }  // суббота
+  ];
+  function hhmmToMin(value) {
+    var s = typeof value === 'string' ? value.trim() : '';
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) return -1;
+    return Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+  }
+  function cloneWorkHours(list) {
+    return (Array.isArray(list) ? list : []).slice(0, 7).map(function (d) {
+      return d && typeof d === 'object' ? { open: d.open, close: d.close } : null;
+    });
+  }
+  function sanitizeWorkHours(raw, fallback) {
+    var fb = Array.isArray(fallback) && fallback.length === 7 ? fallback : FALLBACK_WORK_HOURS;
+    if (!Array.isArray(raw) || raw.length !== 7) return cloneWorkHours(fb);
+    var out = [];
+    for (var i = 0; i < 7; i++) {
+      var it = raw[i];
+      if (it === null || it === undefined || (it && typeof it === 'object' && it.closed === true)) { out.push(null); continue; }
+      if (typeof it !== 'object') { out.push(FALLBACK_WORK_HOURS[i] ? { open: FALLBACK_WORK_HOURS[i].open, close: FALLBACK_WORK_HOURS[i].close } : null); continue; }
+      var open = typeof it.open === 'string' ? it.open.trim() : '';
+      var close = typeof it.close === 'string' ? it.close.trim() : '';
+      var om = hhmmToMin(open), cm = hhmmToMin(close);
+      if (om < 0 || cm < 0 || om >= cm) out.push(FALLBACK_WORK_HOURS[i] ? { open: FALLBACK_WORK_HOURS[i].open, close: FALLBACK_WORK_HOURS[i].close } : null);
+      else out.push({ open: minsToHHMM(om), close: minsToHHMM(cm) });
+    }
+    return out;
+  }
+  function getWorkHours() {
+    return (state && Array.isArray(state.workHours) && state.workHours.length === 7) ? state.workHours : FALLBACK_WORK_HOURS;
+  }
+  function workHoursPayload() {
+    return getWorkHours().map(function (d) { return d ? { open: d.open, close: d.close } : null; });
+  }
+  function scheduleGroups(schedule) {
+    schedule = Array.isArray(schedule) && schedule.length === 7 ? schedule : getWorkHours();
+    var order = [1, 2, 3, 4, 5, 6, 0];
+    var groups = [];
+    order.forEach(function (idx) {
+      var e = schedule[idx];
+      var key = e ? (e.open + '-' + e.close) : 'closed';
+      var last = groups[groups.length - 1];
+      if (last && last.key === key) {
+        last.end = idx; last.lastIdx = idx; last.days.push(idx);
+      } else {
+        groups.push({ key: key, start: idx, end: idx, lastIdx: idx, days: [idx], open: e ? e.open : '', close: e ? e.close : '' });
+      }
+    });
+    return groups.map(function (g) {
+      var label = g.days.length === 1 ? DAY_SHORT[g.days[0]] : (DAY_SHORT[g.days[0]] + '–' + DAY_SHORT[g.days[g.days.length - 1]]);
+      return { label: label, time: g.key === 'closed' ? 'выходной' : (g.open + '–' + g.close) };
+    });
+  }
+  function scheduleSummaryText(schedule) {
+    return scheduleGroups(schedule).map(function (g) { return g.label + ' ' + g.time; }).join(', ');
+  }
+  function scheduleRowsHTML(schedule) {
+    return scheduleGroups(schedule).map(function (g) {
+      return '<div class="hours-row"><span class="hours-days">' + esc(g.label) + '</span><span class="hours-time num">' + esc(g.time) + '</span></div>';
+    }).join('');
+  }
+
   /* ---------- состояние ---------- */
   var state = {
     cart: loadJSON(LS.cart, []),
@@ -133,6 +207,7 @@
     prefs: { news: true, ordersReady: true },
     user: loadJSON(LS.user, null),
     pickup: normalizePickup(loadJSON(LS.pickup, { mode: 'asap', slot: '' })),
+    workHours: sanitizeWorkHours(CFG.workHours, FALLBACK_WORK_HOURS),
     inVK: false,
     route: { name: 'home', params: {} },
     searchOpen: false,
@@ -296,6 +371,8 @@
     if (code === 'name_required') return 'Укажите имя — минимум 2 символа.';
     if (code === 'phone_invalid') return 'Проверьте номер телефона: нужно 10–15 цифр.';
     if (code === 'bad_items' || code === 'bad_order') return 'Не удалось проверить состав заказа. Обновите корзину и попробуйте снова.';
+    if (code === 'closed') return 'Сейчас кафе закрыто. Заказ можно оформить только в рабочее время: ' + scheduleSummaryText() + '.';
+    if (code === 'bad_pickup') return 'Выбранное время самовывоза недоступно. Выберите другое время.';
     if (code === 'network_error' || !err || err.name === 'TypeError' || !err.status) return 'Нет связи с сервером. Проверьте интернет или откройте ссылку в Safari/Chrome.';
     return fallback || 'Не удалось отправить данные. Попробуйте ещё раз.';
   }
@@ -462,6 +539,7 @@
   }
   function applyCatalog(cat) {
     cat = cat && typeof cat === 'object' ? cat : {};
+    state.workHours = sanitizeWorkHours(cat.workHours, FALLBACK_WORK_HOURS);
     var remoteMenu = Array.isArray(cat.menu) ? cat.menu : [];
     if (remoteMenu.length) {
       var baseById = {};
@@ -539,14 +617,15 @@
           badge: o.badge, price: o.price, oldPrice: o.oldPrice, image: o.image,
           active: o.active, startsAt: o.startsAt, endsAt: o.endsAt
         };
-      })
+      }),
+      workHours: workHoursPayload()
     };
   }
   function persistCatalog() {
     var cat = currentCatalogPayload();
     if (apiConfigured()) {
       if (!state.adminToken) { adminSessionExpired(); return Promise.resolve(false); }
-      return apiRequest({ action: 'admin-save-content', menu: cat.menu, offers: cat.offers }).then(function (data) {
+      return apiRequest({ action: 'admin-save-content', menu: cat.menu, offers: cat.offers, workHours: cat.workHours }).then(function (data) {
         var saved = data && data.catalog ? data.catalog : cat;
         applyCatalog(saved);
         saveJSON(LS.catalog, saved);
@@ -574,7 +653,7 @@
       applyCatalog(data.catalog);
       saveJSON(LS.catalog, data.catalog);
       state.catalogSig = sig;
-      rerenderKeepScroll(['menu']);
+      rerenderKeepScroll(['menu', 'cart', 'about', 'contacts']);
     }).catch(function () {});
   }
 
@@ -1154,7 +1233,7 @@
   function syncRouteData() {
     var name = state.route.name;
     stopNewOrderRing();
-    if (name === 'menu' || name === 'home') {
+    if (name === 'menu' || name === 'home' || name === 'cart' || name === 'about' || name === 'contacts') {
       loadCatalogFromApi();
     }
     if (name === 'orders') {
@@ -1384,59 +1463,133 @@
 
   /* ---------- время самовывоза ---------- */
   function normalizePickup(p) {
-    if (!p || typeof p !== 'object') return { mode: 'asap', slot: '' };
-    if (p.mode === 'slot' && p.slot) return { mode: 'slot', slot: String(p.slot) };
-    return { mode: 'asap', slot: '' };
+    if (!p || typeof p !== 'object') return { mode: 'asap', slot: '', day: '' };
+    if (p.mode === 'slot' && p.slot) {
+      var day = typeof p.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.day.trim()) ? p.day.trim() : '';
+      return { mode: 'slot', slot: String(p.slot), day: day };
+    }
+    return { mode: 'asap', slot: '', day: '' };
   }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function minsToHHMM(m) { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+  /* Время кафе — Кострома (МСК, UTC+3), независимо от часового пояса устройства. */
+  function moscowNowParts(now) {
+    var ms = (now && typeof now.getTime === 'function' ? now.getTime() : Date.now()) + 3 * 60 * 60 * 1000;
+    var d = new Date(ms);
+    return {
+      weekday: d.getUTCDay(),
+      minutes: d.getUTCHours() * 60 + d.getUTCMinutes(),
+      y: d.getUTCFullYear(), m: d.getUTCMonth(), day: d.getUTCDate()
+    };
+  }
+  function moscowDayOffset(now, offset) {
+    var p = moscowNowParts(now);
+    var d = new Date(Date.UTC(p.y, p.m, p.day + offset));
+    return {
+      offset: offset,
+      weekday: d.getUTCDay(),
+      dateKey: d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate())
+    };
+  }
+  function workStatus(now) {
+    var p = moscowNowParts(now);
+    var sched = getWorkHours();
+    var today = sched[p.weekday];
+    if (today) {
+      var om = hhmmToMin(today.open), cm = hhmmToMin(today.close);
+      if (om >= 0 && cm > om && p.minutes >= om && p.minutes < cm) {
+        return { open: true, entry: today, closeAt: today.close, text: 'Сейчас открыто · до ' + today.close };
+      }
+    }
+    var nextOffset = -1, nextEntry = null;
+    for (var d = 0; d <= 7; d++) {
+      var dt = moscowDayOffset(now, d);
+      var ent = sched[dt.weekday];
+      if (!ent) continue;
+      var om2 = hhmmToMin(ent.open), cm2 = hhmmToMin(ent.close);
+      if (om2 < 0 || cm2 <= om2) continue;
+      if (d === 0) {
+        if (p.minutes < om2) { nextOffset = 0; nextEntry = ent; break; }
+      } else {
+        nextOffset = d; nextEntry = ent; break;
+      }
+    }
+    if (!nextEntry) return { open: false, entry: null, text: 'Сейчас закрыто' };
+    var target = moscowDayOffset(now, nextOffset);
+    var when = nextOffset === 0 ? 'сегодня' : nextOffset === 1 ? 'завтра' : DAY_NAMES_PREP[target.weekday];
+    var atText = nextOffset <= 1 ? (when + ' в ' + nextEntry.open) : (when + ', ' + nextEntry.open);
+    return { open: false, entry: nextEntry, nextOffset: nextOffset, text: 'Сейчас закрыто · откроемся ' + atText };
+  }
   function buildSlots(now) {
     now = now || new Date();
     var step = 15, lead = 30;
-    var openM = CFG.workHours.from * 60;
-    var closeM = CFG.workHours.to * 60;
-    var cur = now.getHours() * 60 + now.getMinutes();
-    var start = Math.ceil((cur + lead) / step) * step;
-    var slots = [];
-    if (start <= closeM - step) {
-      for (var m = Math.max(start, openM); m <= closeM - step; m += step) {
-        slots.push({ value: minsToHHMM(m), label: minsToHHMM(m), day: 'today' });
+    var sched = getWorkHours();
+    var p = moscowNowParts(now);
+    function slotsFor(offset, entry) {
+      var om = hhmmToMin(entry.open), cm = hhmmToMin(entry.close);
+      if (om < 0 || cm <= om) return [];
+      var start = offset === 0 ? Math.ceil((p.minutes + lead) / step) * step : om;
+      var from = Math.max(start, om);
+      var out = [];
+      var dayInfo = moscowDayOffset(now, offset);
+      for (var m = from; m <= cm - step; m += step) {
+        out.push({
+          value: minsToHHMM(m), label: minsToHHMM(m),
+          dayOffset: offset, day: offset === 0 ? 'today' : (offset === 1 ? 'tomorrow' : 'later'),
+          date: dayInfo.dateKey, weekday: dayInfo.weekday
+        });
       }
-    } else {
-      for (var m2 = openM; m2 <= closeM - step; m2 += step) {
-        slots.push({ value: minsToHHMM(m2), label: minsToHHMM(m2), day: 'tomorrow' });
-      }
+      return out;
     }
-    return slots;
+    if (sched[p.weekday]) {
+      var todaySlots = slotsFor(0, sched[p.weekday]);
+      if (todaySlots.length) return todaySlots;
+    }
+    for (var d = 1; d <= 7; d++) {
+      var wd = (p.weekday + d) % 7;
+      if (!sched[wd]) continue;
+      var nextSlots = slotsFor(d, sched[wd]);
+      if (nextSlots.length) return nextSlots;
+    }
+    return [];
   }
   function pickupInfo() {
     var slots = buildSlots();
     var p = normalizePickup(state.pickup);
     if (p.mode === 'slot') {
       for (var i = 0; i < slots.length; i++) {
-        if (slots[i].value === p.slot) {
-          var dayWord = slots[i].day === 'tomorrow' ? 'завтра' : 'сегодня';
+        var s = slots[i];
+        if (s.value === p.slot && (!p.day || s.date === p.day)) {
+          var dayWord = s.dayOffset === 0 ? 'сегодня' : s.dayOffset === 1 ? 'завтра' : DAY_NAMES_PREP[s.weekday];
+          var dayCap = s.dayOffset === 0 ? 'Сегодня' : s.dayOffset === 1 ? 'Завтра' : DAY_NAMES_CAP_PREP[s.weekday];
           return {
-            mode: 'slot', slot: slots[i].value, day: slots[i].day, slots: slots,
-            time: slots[i].value,
-            label: dayWord + ', ' + slots[i].value
+            mode: 'slot', slot: s.value, day: s.date, dayOffset: s.dayOffset, weekday: s.weekday,
+            dayWord: dayWord, dayCap: dayCap, slots: slots, time: s.value,
+            label: dayWord + ', ' + s.value
           };
         }
       }
     }
-    return { mode: 'asap', slot: '', day: 'today', slots: slots, time: '', label: 'примерно через 15 минут' };
+    return { mode: 'asap', slot: '', day: '', dayOffset: 0, slots: slots, time: '', label: 'примерно через 15 минут' };
   }
   function pickupOrderInfo() {
     var info = pickupInfo();
     var isSlot = info.mode === 'slot';
-    var dayCap = info.day === 'tomorrow' ? 'Завтра' : 'Сегодня';
     return {
       mode: info.mode,
       slot: info.slot,
+      day: isSlot ? info.day : '',
       label: isSlot ? info.label : 'примерно через 15 минут',
-      title: isSlot ? dayCap + ', ' + info.slot : 'Самовывоз сейчас, примерно через 15 минут',
+      title: isSlot ? info.dayCap + ', ' + info.slot : 'Самовывоз сейчас, примерно через 15 минут',
       sheet: isSlot ? info.label : 'сегодня, примерно через 15 минут'
     };
+  }
+  function orderClosedNoticeHTML() {
+    var ws = workStatus();
+    if (ws.open) {
+      return '<div class="hours-note hours-note--open" role="status"><span class="hours-dot" aria-hidden="true"></span><span>' + esc(ws.text) + ' · заказы принимаются</span></div>';
+    }
+    return '<div class="hours-note hours-note--closed" role="status"><span class="hours-dot" aria-hidden="true"></span><span>' + esc(ws.text) + '. Заказы принимаются только в рабочее время: ' + esc(scheduleSummaryText()) + '.</span></div>';
   }
 
   /* ---------- рекомендации «добавить к заказу» ---------- */
@@ -1502,34 +1655,48 @@
   function pickupHTML() {
     var info = pickupInfo();
     var slots = info.slots;
-    var allTomorrow = slots.length > 0 && slots[0].day === 'tomorrow';
+    var hasSlots = slots.length > 0;
+    var allLater = hasSlots && slots[0].dayOffset > 0;
     var chips = slots.map(function (s) {
-      var sel = info.mode === 'slot' && info.slot === s.value;
-      return '<button type="button" class="slot-chip" data-action="pickup-slot" data-slot="' + esc(s.value) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' + esc(s.label) + '</button>';
+      var sel = info.mode === 'slot' && info.slot === s.value && info.day === s.date;
+      return '<button type="button" class="slot-chip" data-action="pickup-slot" data-slot="' + esc(s.value) + '" data-day="' + esc(s.date) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' + esc(s.label) + '</button>';
     }).join('');
-    var laterMain = info.mode === 'slot'
-      ? (info.day === 'tomorrow' ? 'Заберу завтра в ' : 'Заберу в ') + esc(info.time)
-      : 'Заберу ко времени';
-    var laterSub = info.mode === 'slot' ? (info.day === 'tomorrow' ? 'завтра' : 'сегодня') : 'выбрать время';
+    var laterMain, laterSub;
+    if (info.mode === 'slot') {
+      if (info.dayOffset === 0) { laterMain = 'Заберу в ' + esc(info.time); laterSub = 'сегодня'; }
+      else if (info.dayOffset === 1) { laterMain = 'Заберу завтра в ' + esc(info.time); laterSub = 'завтра'; }
+      else { laterMain = 'Заберу ' + esc(info.dayWord) + ', ' + esc(info.time); laterSub = esc(info.dayWord); }
+    } else {
+      laterMain = 'Заберу ко времени';
+      laterSub = 'выбрать время';
+    }
+    var note = '';
+    if (allLater) {
+      var s0 = slots[0];
+      var when = s0.dayOffset === 1 ? 'завтра' : DAY_NAMES_PREP[s0.weekday];
+      note = 'Сегодня уже не успеем — ближайшее время ' + when + ':';
+    }
     return '' +
       '<section class="pickup" aria-label="Когда забрать заказ">' +
         '<h2 class="pickup-title">Когда забрать</h2>' +
         '<div class="pickup-modes">' +
-          '<button type="button" class="pickup-mode" data-action="pickup-asap" aria-pressed="' + (info.mode === 'asap' ? 'true' : 'false') + '">' +
+          '<button type="button" class="pickup-mode" data-action="pickup-asap" aria-pressed="' + (info.mode === 'asap' ? 'true' : 'false') + '"' + (hasSlots ? '' : ' disabled') + '>' +
             '<span class="pickup-mode-main">Заберу сразу</span>' +
             '<span class="pickup-mode-sub">примерно 15 минут</span>' +
           '</button>' +
-          '<button type="button" class="pickup-mode" data-action="pickup-later" aria-pressed="' + (info.mode === 'slot' ? 'true' : 'false') + '">' +
+          '<button type="button" class="pickup-mode" data-action="pickup-later" aria-pressed="' + (info.mode === 'slot' ? 'true' : 'false') + '"' + (hasSlots ? '' : ' disabled') + '>' +
             '<span class="pickup-mode-main">' + laterMain + '</span>' +
             '<span class="pickup-mode-sub">' + laterSub + '</span>' +
           '</button>' +
         '</div>' +
-        (info.mode === 'slot'
-          ? '<div class="slots-wrap">' +
-              '<p class="slots-note">' + (allTomorrow ? 'Сегодня уже не успеем — ближайшее время завтра:' : 'Выберите удобное время:') + '</p>' +
-              '<div class="slots" role="group" aria-label="Время самовывоза">' + chips + '</div>' +
-            '</div>'
-          : '') +
+        (!hasSlots
+          ? '<p class="slots-note">Сейчас нет доступного времени для самовывоза.</p>'
+          : (info.mode === 'slot'
+            ? '<div class="slots-wrap">' +
+                '<p class="slots-note">' + (allLater ? esc(note) : 'Выберите удобное время:') + '</p>' +
+                '<div class="slots" role="group" aria-label="Время самовывоза">' + chips + '</div>' +
+              '</div>'
+            : '')) +
       '</section>';
   }
 
@@ -1944,6 +2111,7 @@
   function cartHTML() {
     var t = totals();
     var hasItems = t.lines.length > 0;
+    var ws = workStatus();
     var right = '<button type="button" class="icon-btn icon-btn--danger" data-action="clear-cart" aria-label="Очистить корзину"' + (hasItems ? '' : ' disabled') + '>' + icon('trash') + '</button>';
     var suggestions = hasItems ? getSuggestions(null, 4) : [];
 
@@ -1967,6 +2135,7 @@
           '<div class="cart-list">' + t.lines.map(function (l, i) { return cartItemHTML(l, i); }).join('') + '</div>' +
           (suggestions.length ? '<div class="cart-upsell">' + upsellHTML('Добавить к заказу', 'популярное дополнение', suggestions) + '</div>' : '') +
           '<div class="cart-foot">' +
+            orderClosedNoticeHTML() +
             pickupHTML() +
             (t.discount > 0 ? '<div class="cart-promo-note">Акция 3=2: Чикенбургер бесплатно −' + esc(money(t.discount)) + '</div>' : '') +
             (t.missingChicken > 0 ? '<div class="cart-promo-note">Акция 3=2: в наборе обязателен Чикенбургер — добавьте его в заказ, и он будет бесплатным</div>' : '') +
@@ -1974,13 +2143,15 @@
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
             '</div>' +
-            '<button type="button" class="btn btn-cream btn-block" data-action="checkout">Оформить заказ</button>' +
+            '<button type="button" class="btn btn-cream btn-block" data-action="checkout"' + (ws.open ? '' : ' disabled aria-disabled="true"') + '>Оформить заказ</button>' +
+            (!ws.open ? '<p class="hours-footnote">Оформление заказа откроется в рабочее время.</p>' : '') +
           '</div>' +
         '</div>' +
       '</div>';
   }
 
   function aboutHTML() {
+    var ws = workStatus();
     var right = '<button type="button" class="icon-btn" data-nav="#/profile" aria-label="Профиль">' + icon('user') + '</button>';
     return '' +
       '<div class="screen screen--about decor">' +
@@ -1991,6 +2162,17 @@
           '</figure>' +
           '<p class="about-lead">Небольшая кофейня с большой любовью к кофе, десертам и уюту.</p>' +
           '<p class="about-thanks">Спасибо, что вы с нами ' + icon('heart') + '</p>' +
+          '<section class="hours-card hours-card--about" aria-labelledby="about-hours-title">' +
+            '<div class="hours-head">' +
+              '<span class="hours-ico" aria-hidden="true">' + icon('clock') + '</span>' +
+              '<div class="hours-head-text">' +
+                '<h2 class="hours-title" id="about-hours-title">Режим работы</h2>' +
+                '<p class="hours-status ' + (ws.open ? 'is-open' : 'is-closed') + '">' + esc(ws.text) + '</p>' +
+              '</div>' +
+            '</div>' +
+            '<div class="hours-rows">' + scheduleRowsHTML(getWorkHours()) + '</div>' +
+            '<p class="hours-note-text">Заказы через приложение принимаются только в рабочее время.</p>' +
+          '</section>' +
           '<div class="about-actions">' +
             '<a class="about-action" href="#/reviews">' +
               '<span class="about-action-ico">' + icon('star') + '</span>' +
@@ -2550,6 +2732,7 @@
     return '<div class="manage-switch" role="tablist" aria-label="Разделы управления">' +
       '<button type="button" class="manage-switch-btn' + (state.manageTab === 'offers' ? ' is-active' : '') + '" data-action="manage-tab" data-tab="offers" role="tab" aria-selected="' + (state.manageTab === 'offers' ? 'true' : 'false') + '">' + icon('star') + 'Акции <span>' + offers.length + '</span></button>' +
       '<button type="button" class="manage-switch-btn' + (state.manageTab === 'menu' ? ' is-active' : '') + '" data-action="manage-tab" data-tab="menu" role="tab" aria-selected="' + (state.manageTab === 'menu' ? 'true' : 'false') + '">' + icon('cup') + 'Меню <span>' + items.length + '</span></button>' +
+      '<button type="button" class="manage-switch-btn' + (state.manageTab === 'hours' ? ' is-active' : '') + '" data-action="manage-tab" data-tab="hours" role="tab" aria-selected="' + (state.manageTab === 'hours' ? 'true' : 'false') + '">' + icon('clock') + 'Режим</button>' +
       '<button type="button" class="manage-switch-btn manage-switch-btn--preview" data-action="manage-preview" aria-label="Предпросмотр как у гостя">' + icon('search') + 'Превью</button>' +
     '</div>';
   }
@@ -2573,11 +2756,35 @@
     var clr = document.querySelector('.manage-search .search-clear');
     if (clr) clr.hidden = !state.manageQuery;
   }
+  function manageHoursHTML() {
+    var wh = getWorkHours();
+    var order = [1, 2, 3, 4, 5, 6, 0];
+    var rows = order.map(function (idx) {
+      var e = wh[idx];
+      var closed = !e;
+      return '<div class="hours-edit-row" data-day="' + idx + '">' +
+        '<label class="hours-edit-day"><input type="checkbox" name="closed-' + idx + '"' + (closed ? ' checked' : '') + '><span>' + esc(DAY_NAMES_FULL[idx]) + '</span></label>' +
+        '<div class="hours-edit-times">' +
+          '<input type="time" name="open-' + idx + '" value="' + esc(e ? e.open : '') + '" aria-label="Открытие, ' + esc(DAY_NAMES_FULL[idx]) + '"' + (closed ? ' disabled' : '') + '>' +
+          '<span class="hours-edit-sep">–</span>' +
+          '<input type="time" name="close-' + idx + '" value="' + esc(e ? e.close : '') + '" aria-label="Закрытие, ' + esc(DAY_NAMES_FULL[idx]) + '"' + (closed ? ' disabled' : '') + '>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    return '' +
+      '<div class="manage-head"><h2 class="manage-title">Режим работы</h2></div>' +
+      '<form id="manage-hours-form" class="hours-form" novalidate>' +
+        '<p class="hours-form-note">Заказы через приложение принимаются только в эти часы. Время — Кострома (МСК).</p>' +
+        '<div class="hours-edit-list">' + rows + '</div>' +
+        '<p class="field-error" id="manage-hours-err" role="alert" hidden></p>' +
+        '<button type="submit" class="btn btn-cream btn-block">Сохранить режим</button>' +
+      '</form>';
+  }
   function adminManageHTML() {
     if (!state.adminAuthed) return adminLoginHTML();
     if (state.adminRole !== 'admin') return adminForbiddenHTML();
     var right = '<button type="button" class="icon-btn" data-action="admin-refresh" aria-label="Обновить данные">' + icon('refresh') + '</button>';
-    var tab = state.manageTab === 'menu' ? 'menu' : 'offers';
+    var tab = state.manageTab === 'menu' ? 'menu' : (state.manageTab === 'hours' ? 'hours' : 'offers');
     var body;
     if (tab === 'offers') {
       var offers = state.offers || [];
@@ -2593,7 +2800,7 @@
               '<p class="stat-empty">Пока нет акций и сезонных предложений. Добавьте первое — оно сразу появится в меню у гостей.</p>' +
               '<button type="button" class="btn btn-cream" data-action="offer-edit" data-id="">' + icon('plus') + 'Добавить предложение</button>' +
             '</div>');
-    } else {
+    } else if (tab === 'menu') {
       var cats = [['all', 'Все']].concat(MENU_CATS.map(function (c) { return [c, CAT_LABELS[c]]; }));
       body = '' +
         '<div class="manage-head">' +
@@ -2610,6 +2817,8 @@
           }).join('') +
         '</div>' +
         '<div id="manage-menu-list">' + manageMenuListHTML() + '</div>';
+    } else {
+      body = manageHoursHTML();
     }
     return '' +
       '<div class="screen screen--responses decor">' +
@@ -3152,6 +3361,57 @@
     });
   }
 
+  function submitManageHours(form) {
+    if (state.manageBusy) return;
+    var err = document.getElementById('manage-hours-err');
+    var btn = form.querySelector('button[type="submit"]');
+    if (err) err.hidden = true;
+    var order = [1, 2, 3, 4, 5, 6, 0];
+    var next = [null, null, null, null, null, null, null];
+    var openCount = 0;
+    for (var oi = 0; oi < order.length; oi++) {
+      var idx = order[oi];
+      var closedEl = form.elements['closed-' + idx];
+      if (closedEl && closedEl.checked) { next[idx] = null; continue; }
+      var openEl = form.elements['open-' + idx];
+      var closeEl = form.elements['close-' + idx];
+      var open = openEl ? String(openEl.value || '').trim() : '';
+      var close = closeEl ? String(closeEl.value || '').trim() : '';
+      var om = hhmmToMin(open), cm = hhmmToMin(close);
+      if (om < 0 || cm < 0) {
+        if (err) { err.textContent = 'Укажите время открытия и закрытия: ' + DAY_NAMES_FULL[idx].toLowerCase() + '.'; err.hidden = false; }
+        if (openEl && openEl.focus) openEl.focus();
+        return;
+      }
+      if (om >= cm) {
+        if (err) { err.textContent = 'Время закрытия должно быть позже открытия: ' + DAY_NAMES_FULL[idx].toLowerCase() + '.'; err.hidden = false; }
+        if (closeEl && closeEl.focus) closeEl.focus();
+        return;
+      }
+      next[idx] = { open: minsToHHMM(om), close: minsToHHMM(cm) };
+      openCount += 1;
+    }
+    if (!openCount) {
+      if (err) { err.textContent = 'Должен быть хотя бы один рабочий день.'; err.hidden = false; }
+      return;
+    }
+    state.workHours = sanitizeWorkHours(next, FALLBACK_WORK_HOURS);
+    state.manageBusy = true;
+    if (btn) btn.disabled = true;
+    persistCatalog().then(function (ok) {
+      state.manageBusy = false;
+      if (btn) btn.disabled = false;
+      if (ok) {
+        haptic('medium');
+        toast('Режим работы сохранён');
+        rerenderKeepScroll(['admin-manage']);
+      } else {
+        applyCatalog(loadJSON(LS.catalog, null) || {});
+        rerenderKeepScroll(['admin-manage', 'cart', 'about', 'contacts']);
+      }
+    });
+  }
+
   function adminFindOrder(id) {
     var list = adminOrderList();
     for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
@@ -3238,9 +3498,8 @@
   }
 
   function contactsHTML() {
-    var hoursLine = (CFG.workHours && CFG.workHours.from === 0 && CFG.workHours.to === 24)
-      ? 'Круглосуточно'
-      : esc(CFG.workHoursLabel || '');
+    var ws = workStatus();
+    var hoursHtml = scheduleGroups().map(function (g) { return esc(g.label + ' ' + g.time); }).join('<br>');
     return '' +
       '<div class="screen screen--contacts decor">' +
         topbar({ title: 'Контакты', left: true, fallback: '#/home' }) +
@@ -3254,7 +3513,10 @@
             '</div>' +
             '<div class="contact-row" style="--i:1">' +
               '<span class="contact-ico">' + icon('clock') + '</span>' +
-              '<p class="contact-main">Ежедневно<span class="contact-sub num">' + hoursLine + '</span></p>' +
+              '<p class="contact-main">Режим работы' +
+                '<span class="contact-sub contact-hours">' + hoursHtml + '</span>' +
+                '<span class="contact-sub contact-hours-status ' + (ws.open ? 'is-open' : 'is-closed') + '">' + esc(ws.text) + '</span>' +
+              '</p>' +
             '</div>' +
             '<div class="contact-row" style="--i:2">' +
               '<span class="contact-ico">' + icon('phone') + '</span>' +
@@ -3523,6 +3785,11 @@
   function openCheckout() {
     var t = totals();
     if (!t.lines.length) return;
+    var ws = workStatus();
+    if (!ws.open) {
+      toast(ws.text + '. Заказы принимаются только в рабочее время.');
+      return;
+    }
     var lines = t.lines.map(function (l) {
       return '<div class="sheet-line"><span>' + esc(l.item.name) + ' × ' + l.qty +
         (l.label ? '<small class="line-opts">' + esc(l.label) + '</small>' : '') +
@@ -3755,6 +4022,7 @@
     if (form.id === 'survey-form') { e.preventDefault(); submitSurvey(form); return; }
     if (form.id === 'manage-item-form') { e.preventDefault(); submitManageItem(form); return; }
     if (form.id === 'manage-offer-form') { e.preventDefault(); submitManageOffer(form); return; }
+    if (form.id === 'manage-hours-form') { e.preventDefault(); submitManageHours(form); return; }
     if (form.id !== 'checkout-form') return;
     e.preventDefault();
     if (state.checkoutSending) return;
@@ -3796,6 +4064,16 @@
     var t = totals();
     if (!t.lines.length) { closeSheet(); render(); return; }
 
+    var ws = workStatus();
+    if (!ws.open) {
+      if (apiErr) {
+        apiErr.textContent = 'Сейчас кафе закрыто. Заказ можно оформить только в рабочее время: ' + scheduleSummaryText() + '.';
+        apiErr.hidden = false;
+      }
+      haptic('light');
+      return;
+    }
+
     var pickup = pickupOrderInfo();
     var apiOrderPayload = {
       action: 'create',
@@ -3816,7 +4094,7 @@
       if (state.orders.length > 60) state.orders = state.orders.slice(0, 60);
       saveJSON(LS.orders, state.orders);
       clearCart();
-      state.pickup = { mode: 'asap', slot: '' };
+      state.pickup = { mode: 'asap', slot: '', day: '' };
       saveJSON(LS.pickup, state.pickup);
       render();
       haptic('medium');
@@ -4056,7 +4334,7 @@
         break;
       }
       case 'pickup-asap': {
-        state.pickup = { mode: 'asap', slot: '' };
+        state.pickup = { mode: 'asap', slot: '', day: '' };
         saveJSON(LS.pickup, state.pickup);
         haptic('light');
         var pst = view.scrollTop;
@@ -4069,12 +4347,14 @@
       case 'pickup-later': {
         var pslots = buildSlots();
         if (!pslots.length) return;
-        var chosen = '';
+        var chosen = null;
         if (state.pickup.mode === 'slot') {
-          for (var pj = 0; pj < pslots.length; pj++) if (pslots[pj].value === state.pickup.slot) chosen = state.pickup.slot;
+          for (var pj = 0; pj < pslots.length; pj++) {
+            if (pslots[pj].value === state.pickup.slot && (!state.pickup.day || pslots[pj].date === state.pickup.day)) chosen = pslots[pj];
+          }
         }
-        if (!chosen) chosen = pslots[0].value;
-        state.pickup = { mode: 'slot', slot: chosen };
+        if (!chosen) chosen = pslots[0];
+        state.pickup = { mode: 'slot', slot: chosen.value, day: chosen.date };
         saveJSON(LS.pickup, state.pickup);
         haptic('light');
         var pst2 = view.scrollTop;
@@ -4086,14 +4366,21 @@
       }
       case 'pickup-slot': {
         var slotVal = el.getAttribute('data-slot');
+        var slotDay = el.getAttribute('data-day') || '';
         if (!slotVal) return;
-        state.pickup = { mode: 'slot', slot: slotVal };
+        var allSlots = buildSlots();
+        var picked = null;
+        for (var pk = 0; pk < allSlots.length; pk++) {
+          if (allSlots[pk].value === slotVal && (!slotDay || allSlots[pk].date === slotDay)) { picked = allSlots[pk]; break; }
+        }
+        if (!picked) return;
+        state.pickup = { mode: 'slot', slot: picked.value, day: picked.date };
         saveJSON(LS.pickup, state.pickup);
         haptic('light');
         var pst3 = view.scrollTop;
         render();
         view.scrollTop = pst3;
-        var ps = view.querySelector('[data-action="pickup-slot"][data-slot="' + slotVal + '"]');
+        var ps = view.querySelector('[data-action="pickup-slot"][data-slot="' + slotVal + '"][data-day="' + picked.date + '"]');
         if (ps) ps.focus({ preventScroll: true });
         break;
       }
@@ -4326,7 +4613,8 @@
         break;
       }
       case 'manage-tab': {
-        state.manageTab = el.getAttribute('data-tab') === 'menu' ? 'menu' : 'offers';
+        var mtab = el.getAttribute('data-tab');
+        state.manageTab = mtab === 'menu' ? 'menu' : (mtab === 'hours' ? 'hours' : 'offers');
         haptic('light');
         render();
         view.scrollTop = 0;
@@ -4481,6 +4769,16 @@
     var t = e.target;
     if (t && t.matches && t.matches('[data-img-upload]')) {
       handleImageFile(t);
+      return;
+    }
+    if (t && t.closest && t.closest('#manage-hours-form')) {
+      if (t.matches && t.matches('input[type="checkbox"][name^="closed-"]')) {
+        var hrow = t.closest('.hours-edit-row');
+        if (hrow) {
+          var htimes = hrow.querySelectorAll('input[type="time"]');
+          for (var hi = 0; hi < htimes.length; hi++) htimes[hi].disabled = t.checked;
+        }
+      }
       return;
     }
     if (t && t.closest && t.closest('#manage-item-form, #manage-offer-form')) {

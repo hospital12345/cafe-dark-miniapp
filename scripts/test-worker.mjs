@@ -18,6 +18,9 @@ class MockKV {
 
 const ORIGIN = 'https://prod-app54970587-test123.pages-ac.vk-apps.ru';
 const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', CASHIER_PIN: '135790', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789' };
+// Для старых тестов заказов кафе «открыто» всегда; расписание проверяется отдельным тестом ниже.
+const ALWAYS_OPEN = Array.from({ length: 7 }, () => ({ open: '00:00', close: '23:59' }));
+env.CAFE_DATA.map.set('state', JSON.stringify({ orders: [], surveys: [], seq: { date: '', n: 0 }, catalog: { menu: [], offers: [], workHours: ALWAYS_OPEN } }));
 
 async function call(method, pathName, body, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
@@ -200,7 +203,7 @@ await test('roles: cashier sees only orders and statuses; statistics/management 
 await test('catalog: public read, admin-only save, offer date/active filtering, sanitization', async () => {
   const before = await call('POST', '/api', { action: 'catalog' });
   assert.equal(before.res.status, 200);
-  assert.deepEqual(before.data.catalog, { menu: [], offers: [] });
+  assert.deepEqual(before.data.catalog, { menu: [], offers: [], workHours: ALWAYS_OPEN });
 
   const noAuth = await call('POST', '/api', { action: 'admin-save-content', menu: [], offers: [] }, { ip: '10.0.0.12' });
   assert.equal(noAuth.res.status, 401);
@@ -434,7 +437,7 @@ await test('vk notifications: new order sends community message to configured st
   assert.ok(msg.includes('Новый заказ'));
   assert.ok(msg.includes('Бургер с мраморной говядиной'));
   assert.ok(msg.includes('"type":"open_link"'));
-  assert.ok(msg.includes('https://hospital12345.github.io/cafe-dark-miniapp/#/admin'));
+  assert.ok(msg.includes('https://hospital12345.github.io/cafe-dark-miniapp/admin/'));
   assert.ok(msg.includes('Открыть панель'));
   // ссылки в тексте сообщения быть не должно — только кнопка
   assert.ok(!msg.includes('Открыть панель:'));
@@ -505,6 +508,73 @@ await test('request hardening: size limit, content-type, bad JSON, unknown actio
   assert.equal(badJson.res.status, 400);
   const unknown = await call('POST', '/api', { action: 'drop_everything' }, { ip: '10.0.0.11' });
   assert.equal(unknown.res.status, 400);
+});
+
+await test('work hours: closed schedule rejects orders, open accepts, slots validated, admin saves schedule', async () => {
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const menu = [
+    { id: 'latte', name: 'Латте', desc: 'Латте', cat: 'coffee', price: 169, img: 'latte', hidden: false, options: [] },
+    { id: 'donut', name: 'Донат в ассортименте', desc: 'Донат', cat: 'desserts', price: 120, img: 'donat-assorti', hidden: false, options: [] }
+  ];
+  const closedHours = [null, null, null, null, null, null, null];
+  const savedClosed = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: closedHours }, auth);
+  assert.equal(savedClosed.res.status, 200, JSON.stringify(savedClosed.data));
+  assert.deepEqual(savedClosed.data.catalog.workHours, closedHours);
+  const closedOrder = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'latte', qty: 1 }] }
+  }, { ip: '10.0.0.32' });
+  assert.equal(closedOrder.res.status, 409);
+  assert.equal(closedOrder.data.error, 'closed');
+
+  // Открыто сегодня и все дни: 00:00–23:59
+  const openHours = Array.from({ length: 7 }, () => ({ open: '00:00', close: '23:59' }));
+  const savedOpen = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: openHours }, auth);
+  assert.equal(savedOpen.res.status, 200, JSON.stringify(savedOpen.data));
+  assert.equal(savedOpen.data.catalog.workHours.length, 7);
+  const pub = await call('POST', '/api', { action: 'catalog' });
+  assert.equal(pub.data.catalog.workHours.length, 7);
+  const openOrder = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'latte', qty: 1 }] }
+  }, { ip: '10.0.0.33' });
+  assert.equal(openOrder.res.status, 200, JSON.stringify(openOrder.data));
+
+  // Слот на завтра в рабочих часах
+  const msk = new Date(Date.now() + 3 * 3600 * 1000);
+  const tomorrow = new Date(Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate() + 1));
+  const dateKey = tomorrow.getUTCFullYear() + '-' + String(tomorrow.getUTCMonth() + 1).padStart(2, '0') + '-' + String(tomorrow.getUTCDate()).padStart(2, '0');
+  const slotOrder = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'slot', slot: '12:00', day: dateKey }, items: [{ id: 'latte', qty: 1 }] }
+  }, { ip: '10.0.0.34' });
+  assert.equal(slotOrder.res.status, 200, JSON.stringify(slotOrder.data));
+  assert.equal(slotOrder.data.order.pickup.mode, 'slot');
+  assert.equal(slotOrder.data.order.pickup.slot, '12:00');
+  assert.equal(slotOrder.data.order.pickup.day, dateKey);
+
+  // Сегодня открыто, а завтра окно 14:00–16:00 — слот 12:00 отклоняется
+  const todayIdx = msk.getUTCDay();
+  const tomorrowIdx = tomorrow.getUTCDay();
+  const narrowHours = Array.from({ length: 7 }, () => null);
+  narrowHours[todayIdx] = { open: '00:00', close: '23:59' };
+  narrowHours[tomorrowIdx] = { open: '14:00', close: '16:00' };
+  const savedNarrow = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: narrowHours }, auth);
+  assert.equal(savedNarrow.res.status, 200, JSON.stringify(savedNarrow.data));
+  const badPickup = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'slot', slot: '12:00', day: dateKey }, items: [{ id: 'latte', qty: 1 }] }
+  }, { ip: '10.0.0.35' });
+  assert.equal(badPickup.res.status, 400);
+  assert.equal(badPickup.data.error, 'bad_pickup');
+
+  // Некорректные часы заменяются корректными значениями
+  const badHours = [{ open: '25:00', close: '10:00' }, { open: '16:00', close: '21:00' }, null, null, null, null, null];
+  const savedBad = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: badHours }, auth);
+  assert.equal(savedBad.res.status, 200, JSON.stringify(savedBad.data));
+  assert.equal(savedBad.data.catalog.workHours[0].open, '12:00');
+  assert.equal(savedBad.data.catalog.workHours[0].close, '18:00');
+  assert.equal(savedBad.data.catalog.workHours[1].open, '16:00');
+  assert.equal(savedBad.data.catalog.workHours[2], null);
+
+  // Вернём «всегда открыто» для возможных будущих тестов
+  await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: openHours }, auth);
 });
 
 console.log('\nWorker tests passed: ' + passed);

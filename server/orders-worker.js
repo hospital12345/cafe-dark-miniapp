@@ -33,6 +33,19 @@ const MAX_SURVEYS = 500;
 const TOKEN_TTL_SEC = 12 * 60 * 60;
 const ALLOWED_STATUSES = ['new', 'preparing', 'ready', 'done', 'canceled'];
 
+/* Режим работы по дням недели: индекс 0 — воскресенье, 1 — понедельник, …, 6 — суббота. */
+const DEFAULT_WORK_HOURS = [
+  { open: '12:00', close: '18:00' }, // воскресенье
+  { open: '16:00', close: '21:00' }, // понедельник
+  { open: '16:00', close: '21:00' }, // вторник
+  { open: '16:00', close: '21:00' }, // среда
+  { open: '16:00', close: '21:00' }, // четверг
+  { open: '16:00', close: '21:00' }, // пятница
+  { open: '10:00', close: '18:00' }  // суббота
+];
+const DAY_NAMES_PREP = ['в воскресенье', 'в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу'];
+const DAY_NAMES_CAP_PREP = ['В воскресенье', 'В понедельник', 'Во вторник', 'В среду', 'В четверг', 'В пятницу', 'В субботу'];
+
 /* Лимиты по IP (счётчики в памяти изолята, сырой IP никуда не сохраняем). */
 const RATE_LIMITS = {
   'create':        { limit: 5,   window: 120 }, // заказы: 5 за 2 минуты с IP
@@ -184,6 +197,59 @@ function moscowParts(nowMs) {
   };
 }
 function dateKey(p) { return p.y + '-' + String(p.m).padStart(2, '0') + '-' + String(p.day).padStart(2, '0'); }
+function hhmmToMin(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) return -1;
+  return Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+}
+function minToHHMM(m) {
+  return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+}
+function cloneWorkHours(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 7).map(function (d) {
+    return d && typeof d === 'object' ? { open: d.open, close: d.close } : null;
+  });
+}
+function sanitizeWorkHours(raw, fallback) {
+  const fb = Array.isArray(fallback) && fallback.length === 7 ? fallback : DEFAULT_WORK_HOURS;
+  if (!Array.isArray(raw) || raw.length !== 7) return cloneWorkHours(fb);
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const it = raw[i];
+    if (it === null || it === undefined || (it && typeof it === 'object' && it.closed === true)) {
+      out.push(null);
+      continue;
+    }
+    if (typeof it !== 'object') {
+      const def = DEFAULT_WORK_HOURS[i];
+      out.push(def ? { open: def.open, close: def.close } : null);
+      continue;
+    }
+    const open = typeof it.open === 'string' ? it.open.trim() : '';
+    const close = typeof it.close === 'string' ? it.close.trim() : '';
+    const om = hhmmToMin(open);
+    const cm = hhmmToMin(close);
+    if (om < 0 || cm < 0 || om >= cm) {
+      const def = DEFAULT_WORK_HOURS[i];
+      out.push(def ? { open: def.open, close: def.close } : null);
+    } else {
+      out.push({ open: minToHHMM(om), close: minToHHMM(cm) });
+    }
+  }
+  return out;
+}
+function isOpenAt(schedule, nowMs) {
+  const p = moscowParts(nowMs);
+  const day = Array.isArray(schedule) ? schedule[p.weekday] : null;
+  if (!day) return false;
+  const om = hhmmToMin(day.open);
+  const cm = hhmmToMin(day.close);
+  return om >= 0 && cm > om && p.minutes >= om && p.minutes < cm;
+}
+function dayKeyUtc(mid) {
+  const d = new Date(mid);
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+}
 function orderCodeFor(num, nowMs) {
   const p = moscowParts(nowMs);
   const letter = 'ABCDEFG'[(p.weekday + 6) % 7];
@@ -294,21 +360,61 @@ function priceItem(raw, catalogMenu) {
     qty: qty, price: price, sum: price * qty, chosen: chosen
   };
 }
-function pickupInfo(raw, nowMs) {
+function pickupInfo(raw, nowMs, workHours) {
+  const schedule = sanitizeWorkHours(workHours, DEFAULT_WORK_HOURS);
   const mode = raw && raw.mode === 'slot' ? 'slot' : 'asap';
   if (mode === 'asap') {
-    return { mode: 'asap', slot: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
+    return { mode: 'asap', slot: '', day: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
   }
   const slot = cleanStr(raw.slot, 5);
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(slot)) {
-    return { mode: 'asap', slot: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
+  const slotMin = hhmmToMin(slot);
+  if (slotMin < 0) {
+    return { mode: 'asap', slot: '', day: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
   }
   const now = moscowParts(nowMs);
-  const slotMin = Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3, 5));
-  const tomorrow = slotMin <= now.minutes;
-  const dayWord = tomorrow ? 'завтра' : 'сегодня';
-  const dayCap = tomorrow ? 'Завтра' : 'Сегодня';
-  return { mode: 'slot', slot: slot, label: dayWord + ', ' + slot, title: dayCap + ', ' + slot, sheet: dayWord + ', ' + slot };
+  const baseMid = Date.UTC(now.y, now.m - 1, now.day);
+  let offset = -1;
+  const rawDay = raw && typeof raw.day === 'string' ? raw.day.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawDay)) {
+    const parts = rawDay.split('-').map(Number);
+    const targetMid = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+    if (dayKeyUtc(targetMid) !== rawDay) return null;
+    offset = Math.round((targetMid - baseMid) / 86400000);
+    if (offset < 0 || offset > 7) return null;
+  } else {
+    // Старый клиент без даты: сегодня, если слот ещё впереди и в рабочих часах, иначе ближайший рабочий день.
+    const todayEntry = schedule[now.weekday];
+    if (todayEntry) {
+      const om = hhmmToMin(todayEntry.open);
+      const cm = hhmmToMin(todayEntry.close);
+      if (slotMin >= now.minutes + 10 && slotMin >= om && slotMin <= cm - 15) offset = 0;
+    }
+    if (offset < 0) {
+      for (let d = 1; d <= 7; d++) {
+        const di = new Date(baseMid + d * 86400000);
+        const ent = schedule[di.getUTCDay()];
+        if (!ent) continue;
+        const om = hhmmToMin(ent.open);
+        const cm = hhmmToMin(ent.close);
+        if (slotMin >= om && slotMin <= cm - 15) { offset = d; break; }
+      }
+    }
+    if (offset < 0) return null;
+  }
+  const target = new Date(baseMid + offset * 86400000);
+  const entry = schedule[target.getUTCDay()];
+  if (!entry) return null;
+  const om = hhmmToMin(entry.open);
+  const cm = hhmmToMin(entry.close);
+  if (slotMin < om || slotMin > cm - 15) return null;
+  if (offset === 0 && slotMin < now.minutes + 10) return null;
+  const wd = target.getUTCDay();
+  const dayWord = offset === 0 ? 'сегодня' : offset === 1 ? 'завтра' : DAY_NAMES_PREP[wd];
+  const dayCap = offset === 0 ? 'Сегодня' : offset === 1 ? 'Завтра' : DAY_NAMES_CAP_PREP[wd];
+  return {
+    mode: 'slot', slot: slot, day: dayKeyUtc(target.getTime()), dayOffset: offset,
+    label: dayWord + ', ' + slot, title: dayCap + ', ' + slot, sheet: dayWord + ', ' + slot
+  };
 }
 function sanitizeStatusHistory(history, fallbackStatus, fallbackAt) {
   if (!Array.isArray(history)) return [{ status: fallbackStatus, at: fallbackAt }];
@@ -370,7 +476,7 @@ function sanitizeCatalog(raw) {
       endsAt: dateStr(o.endsAt)
     });
   });
-  return { menu: menu, offers: offers };
+  return { menu: menu, offers: offers, workHours: sanitizeWorkHours(c.workHours, DEFAULT_WORK_HOURS) };
 }
 function normalizeState(raw) {
   let s = {};
@@ -464,7 +570,7 @@ async function sendVkMessage(env, peerId, text) {
   body.set('keyboard', JSON.stringify({
     inline: true,
     buttons: [[{
-      action: { type: 'open_link', link: 'https://hospital12345.github.io/cafe-dark-miniapp/#/admin', label: 'Открыть панель' }
+      action: { type: 'open_link', link: 'https://hospital12345.github.io/cafe-dark-miniapp/admin/', label: 'Открыть панель' }
     }]]
   }));
   let controller = null, timer = null;
@@ -530,6 +636,8 @@ async function handlePost(body, request, env, origin, nowMs) {
     if (digits.length < 10 || digits.length > 15) return fail('phone_invalid', 400, origin, env);
     if (!Array.isArray(src.items) || !src.items.length || src.items.length > 30) return fail('bad_items', 400, origin, env);
     const state = await readState(env);
+    const schedule = sanitizeWorkHours(state.catalog.workHours, DEFAULT_WORK_HOURS);
+    if (!isOpenAt(schedule, nowMs)) return fail('closed', 409, origin, env);
     const items = [];
     for (let i = 0; i < src.items.length; i++) {
       const priced = priceItem(src.items[i], state.catalog.menu);
@@ -550,7 +658,8 @@ async function handlePost(body, request, env, origin, nowMs) {
     const freeBurgers = Math.min(Math.floor(burgerCount / 3), chickenCount);
     const discount = freeBurgers * chickenPrice;
     const total = Math.max(0, subtotal - discount);
-    const pickup = pickupInfo(src.pickup, nowMs);
+    const pickup = pickupInfo(src.pickup, nowMs, schedule);
+    if (!pickup) return fail('bad_pickup', 400, origin, env);
     const today = dateKey(moscowParts(nowMs));
     let seq = state.seq.date === today ? state.seq.n : 0;
     seq += 1;
@@ -590,7 +699,7 @@ async function handlePost(body, request, env, origin, nowMs) {
       if (o.endsAt && o.endsAt < today) return false;
       return true;
     });
-    return json({ ok: true, catalog: { menu: state.catalog.menu, offers: offers } }, 200, origin, env);
+    return json({ ok: true, catalog: { menu: state.catalog.menu, offers: offers, workHours: state.catalog.workHours } }, 200, origin, env);
   }
 
   if (action === 'survey') {
@@ -679,7 +788,9 @@ async function handlePost(body, request, env, origin, nowMs) {
 
     if (action === 'admin-save-content') {
       if (!Array.isArray(body.menu) || !Array.isArray(body.offers)) return fail('bad_content', 400, origin, env);
-      const catalog = sanitizeCatalog({ menu: body.menu, offers: body.offers });
+      const prevHours = state.catalog.workHours || DEFAULT_WORK_HOURS;
+      const workHours = body.workHours !== undefined ? sanitizeWorkHours(body.workHours, prevHours) : prevHours;
+      const catalog = sanitizeCatalog({ menu: body.menu, offers: body.offers, workHours: workHours });
       if (!catalog.menu.length) return fail('bad_content', 400, origin, env);
       state.catalog = catalog;
       await saveState(env, state);
