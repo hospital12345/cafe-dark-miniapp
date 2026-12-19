@@ -23,7 +23,7 @@ window.CAFE_DATA = (function () {
 
   return {
     categories: [
-      { id: 'seasonal', title: 'Осеннее меню' },
+      { id: 'seasonal', title: 'Зимнее меню' },
       { id: 'coffee',   title: 'Кофе' },
       { id: 'drinks',   title: 'Напитки' },
       { id: 'bubble',   title: 'Bubble tea' },
@@ -33,7 +33,7 @@ window.CAFE_DATA = (function () {
       { id: 'pizza',    title: 'Пицца' }
     ],
     items: [
-      /* ---- Осеннее меню ---- */
+      /* ---- Зимнее меню ---- */
       { id: 'raf-persian', cat: 'seasonal', name: 'Раф Персидский пряный', price: 250, img: 'raf-persian',
         desc: '350 мл. Пряный раф на сливках со специями и барбарисом.' },
       { id: 'raf-aperol', cat: 'seasonal', name: 'Раф Апероль', price: 250, img: 'raf-aperol',

@@ -9,7 +9,7 @@
   var MENU_IMAGES = ['raf-persian', 'raf-aperol', 'glintwein', 'raf-raspberry-ginger', 'espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
   var MENU_CATS = ['seasonal', 'coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
   var OFFER_IMAGES = [''].concat(MENU_IMAGES, ['hero', 'interior']);
-  var CAT_LABELS = { seasonal: 'Осеннее меню', coffee: 'Кофе', drinks: 'Напитки', bubble: 'Bubble tea', desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
+  var CAT_LABELS = { seasonal: 'Зимнее меню', coffee: 'Кофе', drinks: 'Напитки', bubble: 'Bubble tea', desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
   var IMAGE_LABELS = {
     'raf-persian': 'Раф Персидский пряный', 'raf-aperol': 'Раф Апероль',
     glintwein: 'Согревающий глинтвейн б/а', 'raf-raspberry-ginger': 'Раф Малиновый Имбирь',
@@ -3002,7 +3002,7 @@
         '</div>' +
         '<div class="field">' +
           '<label for="mo-title">Заголовок</label>' +
-          '<input id="mo-title" name="title" type="text" maxlength="80" value="' + esc(o ? o.title : '') + '" placeholder="Например, Осенний раф" required data-autofocus>' +
+          '<input id="mo-title" name="title" type="text" maxlength="80" value="' + esc(o ? o.title : '') + '" placeholder="Например, Зимний раф" required data-autofocus>' +
         '</div>' +
         '<div class="field">' +
           '<label for="mo-sub">Подзаголовок <span>необязательно</span></label>' +

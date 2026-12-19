@@ -239,7 +239,7 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
   assert.equal(bad.res.status, 400);
 });
 
-await test('seasonal menu: autumn drinks keep seasonal category and images, priced by server', async () => {
+await test('seasonal menu: winter drinks keep seasonal category and images, priced by server', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
     { id: 'raf-persian', name: 'Раф Персидский пряный', desc: '350 мл.', cat: 'seasonal', price: 250, img: 'raf-persian', hidden: false, options: [] },
