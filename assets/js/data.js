@@ -23,6 +23,7 @@ window.CAFE_DATA = (function () {
 
   return {
     categories: [
+      { id: 'seasonal', title: 'Осеннее меню' },
       { id: 'coffee',   title: 'Кофе' },
       { id: 'drinks',   title: 'Напитки' },
       { id: 'bubble',   title: 'Bubble tea' },
@@ -32,6 +33,16 @@ window.CAFE_DATA = (function () {
       { id: 'pizza',    title: 'Пицца' }
     ],
     items: [
+      /* ---- Осеннее меню ---- */
+      { id: 'raf-persian', cat: 'seasonal', name: 'Раф Персидский пряный', price: 250, img: 'raf-persian',
+        desc: '350 мл. Пряный раф на сливках со специями и барбарисом.' },
+      { id: 'raf-aperol', cat: 'seasonal', name: 'Раф Апероль', price: 250, img: 'raf-aperol',
+        desc: '350 мл. Раф с апельсином и горчинкой апероля.' },
+      { id: 'glintwein', cat: 'seasonal', name: 'Согревающий глинтвейн б/а', price: 180, img: 'glintwein',
+        desc: '350 мл. Безалкогольный глинтвейн с апельсином, корицей и бадьяном.' },
+      { id: 'raf-raspberry-ginger', cat: 'seasonal', name: 'Раф Малиновый Имбирь', price: 250, img: 'raf-raspberry-ginger',
+        desc: '350 мл. Малиновый раф с имбирём и сливочной пенкой.' },
+
       /* ---- Кофе ---- */
       { id: 'espresso', cat: 'coffee', name: 'Эспрессо', price: 129, img: 'espresso',
         desc: '30 мл — 129 ₽ · 50 мл — 169 ₽.',

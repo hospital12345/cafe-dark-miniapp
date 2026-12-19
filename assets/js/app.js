@@ -6,11 +6,13 @@
   var CFG = window.CAFE_CONFIG;
   var CAFE = window.CAFE;
   var BASE_MENU = JSON.parse(JSON.stringify(CAFE.data.items));
-  var MENU_IMAGES = ['espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
-  var MENU_CATS = ['coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
+  var MENU_IMAGES = ['raf-persian', 'raf-aperol', 'glintwein', 'raf-raspberry-ginger', 'espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
+  var MENU_CATS = ['seasonal', 'coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
   var OFFER_IMAGES = [''].concat(MENU_IMAGES, ['hero', 'interior']);
-  var CAT_LABELS = { coffee: 'Кофе', drinks: 'Напитки', bubble: 'Bubble tea', desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
+  var CAT_LABELS = { seasonal: 'Осеннее меню', coffee: 'Кофе', drinks: 'Напитки', bubble: 'Bubble tea', desserts: 'Десерты', burgers: 'Бургеры', food: 'Еда', pizza: 'Пицца' };
   var IMAGE_LABELS = {
+    'raf-persian': 'Раф Персидский пряный', 'raf-aperol': 'Раф Апероль',
+    glintwein: 'Согревающий глинтвейн б/а', 'raf-raspberry-ginger': 'Раф Малиновый Имбирь',
     espresso: 'Эспрессо', americano: 'Американо', latte: 'Латте', cappuccino: 'Капучино', hotchocolate: 'Горячий шоколад',
     'smoothie-mango': 'Смузи манго', 'smoothie-strawberry': 'Смузи клубника-банан', milkshake: 'Молочный коктейль',
     'tea-pot': 'Чай в чайнике', 'bubble-taro': 'Bubble tea Таро', 'bubble-tiffany': 'Bubble tea Тиффани',

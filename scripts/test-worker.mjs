@@ -239,6 +239,36 @@ await test('catalog: public read, admin-only save, offer date/active filtering, 
   assert.equal(bad.res.status, 400);
 });
 
+await test('seasonal menu: autumn drinks keep seasonal category and images, priced by server', async () => {
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const menu = [
+    { id: 'raf-persian', name: 'Раф Персидский пряный', desc: '350 мл.', cat: 'seasonal', price: 250, img: 'raf-persian', hidden: false, options: [] },
+    { id: 'raf-aperol', name: 'Раф Апероль', desc: '350 мл.', cat: 'seasonal', price: 250, img: 'raf-aperol', hidden: false, options: [] },
+    { id: 'glintwein', name: 'Согревающий глинтвейн б/а', desc: '350 мл.', cat: 'seasonal', price: 180, img: 'glintwein', hidden: false, options: [] },
+    { id: 'raf-raspberry-ginger', name: 'Раф Малиновый Имбирь', desc: '350 мл.', cat: 'seasonal', price: 250, img: 'raf-raspberry-ginger', hidden: false, options: [] }
+  ];
+  const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
+  assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.catalog.menu.length, 4);
+  saved.data.catalog.menu.forEach((m) => {
+    assert.equal(m.cat, 'seasonal');
+    assert.equal(m.img, m.id);
+  });
+  const pub = await call('POST', '/api', { action: 'catalog' });
+  assert.equal(pub.data.catalog.menu.length, 4);
+  const r = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
+      { id: 'raf-persian', qty: 1 }, { id: 'glintwein', qty: 2 }, { id: 'raf-raspberry-ginger', qty: 1 }
+    ] }
+  }, { ip: '10.0.0.31' });
+  assert.equal(r.res.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.subtotal, 250 + 360 + 250);
+  assert.equal(r.data.order.discount, 0);
+  assert.equal(r.data.order.total, 860);
+  const names = r.data.order.items.map((i) => i.name);
+  assert.deepEqual(names, ['Раф Персидский пряный', 'Согревающий глинтвейн б/а', 'Раф Малиновый Имбирь']);
+});
+
 await test('advanced options: custom item with size/milk/syrup priced by server; hidden rejected', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [

@@ -46,8 +46,8 @@ const RATE_LIMITS = {
   'status':        { limit: 120, window: 60 }
 };
 
-const MENU_IMAGES = ['espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
-const MENU_CATS = ['coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
+const MENU_IMAGES = ['raf-persian', 'raf-aperol', 'glintwein', 'raf-raspberry-ginger', 'espresso', 'americano', 'latte', 'cappuccino', 'hotchocolate', 'smoothie-mango', 'smoothie-strawberry', 'milkshake', 'tea-pot', 'bubble-taro', 'bubble-tiffany', 'bubble-pink', 'bubble-coffee', 'bubble-bounty', 'cheesecake-assorti', 'berliner', 'donat-assorti', 'cookie', 'burger-beef', 'burger-chicken', 'chickenburger', 'caesar', 'pelmeni', 'roti-ham', 'hotdog-french', 'hotdog-danish', 'sandwich-ham-cheese', 'pizza-carbonara', 'pizza-pepperoni', 'pizza-margherita', 'pizza-four-cheese'];
+const MENU_CATS = ['seasonal', 'coffee', 'drinks', 'bubble', 'desserts', 'burgers', 'food', 'pizza'];
 const OFFER_IMAGES = [''].concat(MENU_IMAGES, ['hero', 'interior']);
 
 /* ---------- меню и цены (должны совпадать с assets/js/data.js) ---------- */
@@ -56,6 +56,10 @@ function optSize(smallLabel, largeLabel, extra) {
 }
 const COFFEE_SIZES = optSize('250 мл', '350 мл', 30);
 const MENU = {
+  'raf-persian':          { name: 'Раф Персидский пряный', price: 250, options: {} },
+  'raf-aperol':           { name: 'Раф Апероль', price: 250, options: {} },
+  'glintwein':            { name: 'Согревающий глинтвейн б/а', price: 180, options: {} },
+  'raf-raspberry-ginger': { name: 'Раф Малиновый Имбирь', price: 250, options: {} },
   'espresso':     { name: 'Эспрессо', price: 129, options: { size: optSize('30 мл', '50 мл', 40) } },
   'americano':    { name: 'Американо', price: 149, options: { size: COFFEE_SIZES } },
   'latte':        { name: 'Латте', price: 169, options: { size: COFFEE_SIZES } },
