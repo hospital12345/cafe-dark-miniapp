@@ -37,7 +37,9 @@ function getEnv() {
     ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '',
     VK_NOTIFY_TOKEN: process.env.VK_NOTIFY_TOKEN || '',
     VK_NOTIFY_IDS: process.env.VK_NOTIFY_IDS || '',
-    VK_GROUP_ID: process.env.VK_GROUP_ID || ''
+    VK_GROUP_ID: process.env.VK_GROUP_ID || '',
+    VK_APP_SECRET: process.env.VK_APP_SECRET || '',
+    VK_APP_ID: process.env.VK_APP_ID || ''
   };
 }
 
