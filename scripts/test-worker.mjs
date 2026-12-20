@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,7 +18,19 @@ class MockKV {
 }
 
 const ORIGIN = 'https://prod-app54970587-test123.pages-ac.vk-apps.ru';
-const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', CASHIER_PIN: '135790', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789' };
+const VK_SECRET = 'test-vk-secret-0123456789abcdef';
+const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', CASHIER_PIN: '135790', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789', VK_APP_SECRET: VK_SECRET };
+
+function makeLaunchQuery(extra = {}, secret = VK_SECRET) {
+  const p = Object.assign({
+    vk_user_id: '123456', vk_app_id: '54970587', vk_is_app_user: '1',
+    vk_are_notifications_enabled: '0', vk_language: 'ru', vk_platform: 'web', vk_ts: '1797720000'
+  }, extra);
+  const keys = Object.keys(p).filter((k) => k.startsWith('vk_')).sort();
+  const str = keys.map((k) => k + '=' + encodeURIComponent(p[k])).join('&');
+  const sign = crypto.createHmac('sha256', secret).update(str).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=$/, '');
+  return str + '&sign=' + encodeURIComponent(sign);
+}
 // Для старых тестов заказов кафе «открыто» всегда; расписание проверяется отдельным тестом ниже.
 const ALWAYS_OPEN = Array.from({ length: 7 }, () => ({ open: '00:00', close: '23:59' }));
 env.CAFE_DATA.map.set('state', JSON.stringify({ orders: [], surveys: [], seq: { date: '', n: 0 }, catalog: { menu: [], offers: [], workHours: ALWAYS_OPEN } }));
@@ -28,6 +41,10 @@ async function call(method, pathName, body, opts = {}) {
   if (opts.ip) headers['CF-Connecting-IP'] = opts.ip;
   if (body !== undefined) {
     headers['Content-Type'] = opts.contentType || 'application/json';
+    if (typeof body !== 'string' && body && typeof body === 'object' && (body.action === 'create' || body.action === 'survey') && !body._launch && !opts.unsigned) {
+      const secret = (opts.env && opts.env.VK_APP_SECRET) || (opts.env && Object.prototype.hasOwnProperty.call(opts.env, 'VK_APP_SECRET') ? '' : VK_SECRET);
+      if (secret) body = Object.assign({}, body, { _launch: opts.launch || makeLaunchQuery({}, secret) });
+    }
     body = typeof body === 'string' ? body : JSON.stringify(body);
   }
   const res = await worker.fetch(new Request('https://cafe.example.workers.dev' + pathName, { method, headers, body }), opts.env || env);
@@ -62,6 +79,24 @@ await test('CORS allowlist: allowed origin echoed, foreign origin blocked', asyn
   const pre = await call('OPTIONS', '/api');
   assert.equal(pre.res.status, 204);
   assert.equal(pre.res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+});
+
+await test('VK launch params: unsigned or tampered orders/surveys rejected, missing secret fails closed', async () => {
+  const order = { action: 'create', order: { name: 'Иван', phone: '+79001234567', items: [{ id: 'burger-beef', qty: 1 }] } };
+  const unsigned = await call('POST', '/api', order, { ip: '10.0.0.40', unsigned: true });
+  assert.equal(unsigned.res.status, 401);
+  assert.equal(unsigned.data.error, 'vk_auth_failed');
+  const tampered = makeLaunchQuery().replace('vk_user_id=123456', 'vk_user_id=999999');
+  const bad = await call('POST', '/api', order, { ip: '10.0.0.41', launch: tampered });
+  assert.equal(bad.res.status, 401);
+  assert.equal(bad.data.error, 'vk_auth_failed');
+  const noSecret = await call('POST', '/api', order, { ip: '10.0.0.42', env: { ...env, VK_APP_SECRET: '' } });
+  assert.equal(noSecret.res.status, 503);
+  assert.equal(noSecret.data.error, 'vk_auth_not_configured');
+  const survey = { action: 'survey', survey: { q1: 'Редко', q4: 'Нет, всегда доволен(а)', q6: 'Нет, всегда доволен(а)' } };
+  const badSurvey = await call('POST', '/api', survey, { ip: '10.0.0.43', unsigned: true });
+  assert.equal(badSurvey.res.status, 401);
+  assert.equal(badSurvey.data.error, 'vk_auth_failed');
 });
 
 let createdOrder = null;

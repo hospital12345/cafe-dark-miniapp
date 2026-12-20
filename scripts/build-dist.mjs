@@ -11,6 +11,7 @@ fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(dist, { recursive: true });
 
 fs.copyFileSync(path.join(root, 'index.html'), path.join(dist, 'index.html'));
+fs.cpSync(path.join(root, 'legal'), path.join(dist, 'legal'), { recursive: true });
 fs.cpSync(path.join(root, 'assets'), path.join(dist, 'assets'), {
   recursive: true,
   filter: (src) => {

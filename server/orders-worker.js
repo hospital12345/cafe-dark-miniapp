@@ -604,6 +604,36 @@ async function notifyVkNewOrder(env, order) {
   }));
 }
 
+/* ---------- проверка подписи параметров запуска ВКонтакте (п. 1.2.2 правил VK Mini Apps) ---------- */
+async function verifyVkLaunch(raw, env) {
+  const secret = String((env && env.VK_APP_SECRET) || '');
+  if (!secret) return { ok: false, code: 'vk_auth_not_configured' };
+  const text = String(raw || '').replace(/^\?/, '');
+  if (!text) return { ok: false, code: 'vk_auth_failed' };
+  let params;
+  try { params = new URLSearchParams(text); } catch (e) { return { ok: false, code: 'vk_auth_failed' }; }
+  const sign = params.get('sign') || '';
+  if (!sign) return { ok: false, code: 'vk_auth_failed' };
+  const pairs = [];
+  params.forEach(function (value, key) {
+    if (key.indexOf('vk_') === 0) pairs.push([key, value]);
+  });
+  if (!pairs.length) return { ok: false, code: 'vk_auth_failed' };
+  pairs.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  const query = pairs.map(function (p) { return p[0] + '=' + encodeURIComponent(p[1]); }).join('&');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(query));
+  const bytes = new Uint8Array(sig);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const expected = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if (!timingSafeEqual(expected, sign)) return { ok: false, code: 'vk_auth_failed' };
+  if (cleanStr(params.get('vk_app_id'), 20) !== String((env && env.VK_APP_ID) || '54970587')) return { ok: false, code: 'vk_auth_failed' };
+  const userId = cleanStr(params.get('vk_user_id'), 20);
+  if (!/^\d{1,20}$/.test(userId)) return { ok: false, code: 'vk_auth_failed' };
+  return { ok: true, userId: userId };
+}
+
 /* ---------- обработчики ---------- */
 async function handlePost(body, request, env, origin, nowMs) {
   const action = cleanStr(body.action, 32);
@@ -625,6 +655,8 @@ async function handlePost(body, request, env, origin, nowMs) {
   }
 
   if (action === 'create') {
+    const vkAuth = await verifyVkLaunch(body._launch, env);
+    if (!vkAuth.ok) return fail(vkAuth.code, vkAuth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
     const rl = await rateLimit(env, 'create', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const src = body.order && typeof body.order === 'object' ? body.order : null;
@@ -670,6 +702,7 @@ async function handlePost(body, request, env, origin, nowMs) {
       code: orderCodeFor(seq, nowMs),
       createdAt: nowMs,
       updatedAt: nowMs,
+      vkUserId: vkAuth.userId,
       name: name,
       phone: phone,
       items: items,
@@ -703,6 +736,8 @@ async function handlePost(body, request, env, origin, nowMs) {
   }
 
   if (action === 'survey') {
+    const vkAuth = await verifyVkLaunch(body._launch, env);
+    if (!vkAuth.ok) return fail(vkAuth.code, vkAuth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
     const rl = await rateLimit(env, 'survey', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const src = body.survey && typeof body.survey === 'object' ? body.survey : null;
@@ -711,6 +746,7 @@ async function handlePost(body, request, env, origin, nowMs) {
     const survey = {
       id: 's' + nowMs.toString(36) + toHex(crypto.getRandomValues(new Uint8Array(4))),
       createdAt: nowMs,
+      vkUserId: vkAuth.userId,
       q1: cleanStr(src.q1, 80),
       q2: cleanStr(src.q2, 200),
       q3: cleanStr(src.q3, 200),

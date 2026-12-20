@@ -92,8 +92,17 @@
     surveys: 'cafe_dark_surveys_v2',
     adminSound: 'cafe_dark_admin_sound_v2',
     catalog: 'cafe_dark_catalog_v1',
-    apiUrl: 'cafe_dark_api_url_v2'
+    apiUrl: 'cafe_dark_api_url_v2',
+    legal: 'cafe_legal_accept_v1'
   };
+  var LEGAL_VERSION = '2026-12-20';
+  function readLaunchQueryFromLocation() {
+    try {
+      var s = window.location.search ? window.location.search.replace(/^\?/, '') : '';
+      if (s && /(?:^|&)vk_user_id=/.test(s) && /(?:^|&)sign=/.test(s)) return s;
+    } catch (e) {}
+    return '';
+  }
 
   var moneyFmt = new Intl.NumberFormat('ru-RU', {
     style: 'currency', currency: 'RUB', maximumFractionDigits: 0
@@ -204,10 +213,14 @@
   var state = {
     cart: loadJSON(LS.cart, []),
     orders: loadJSON(LS.orders, []),
-    prefs: { news: true, ordersReady: true },
+    prefs: (function () {
+      var saved = loadJSON(LS.prefs, null);
+      return { news: !!(saved && saved.news), ordersReady: !!(saved && saved.ordersReady) };
+    })(),
     user: loadJSON(LS.user, null),
     pickup: normalizePickup(loadJSON(LS.pickup, { mode: 'asap', slot: '' })),
     workHours: sanitizeWorkHours(CFG.workHours, FALLBACK_WORK_HOURS),
+    launchQuery: readLaunchQueryFromLocation(),
     inVK: false,
     route: { name: 'home', params: {} },
     searchOpen: false,
@@ -373,6 +386,8 @@
     if (code === 'bad_items' || code === 'bad_order') return 'Не удалось проверить состав заказа. Обновите корзину и попробуйте снова.';
     if (code === 'closed') return 'Сейчас кафе закрыто. Заказ можно оформить только в рабочее время: ' + scheduleSummaryText() + '.';
     if (code === 'bad_pickup') return 'Выбранное время самовывоза недоступно. Выберите другое время.';
+    if (code === 'vk_auth_failed') return 'Не удалось подтвердить вход ВКонтакте. Откройте приложение по ссылке vk.com/app54970587 и попробуйте снова.';
+    if (code === 'vk_auth_not_configured') return 'Сервер авторизации ВКонтакте ещё не настроен. Попробуйте позже.';
     if (code === 'network_error' || !err || err.name === 'TypeError' || !err.status) return 'Нет связи с сервером. Проверьте интернет или откройте ссылку в Safari/Chrome.';
     return fallback || 'Не удалось отправить данные. Попробуйте ещё раз.';
   }
@@ -736,10 +751,15 @@
   /* Токен дублируем в теле запроса (_auth): Yandex Cloud Functions вырезает
      заголовок Authorization из входящих HTTPS-запросов. */
   function apiBody(payload, opts) {
-    if (!opts.noAuth && state.adminToken && payload && typeof payload === 'object') {
-      return JSON.stringify(Object.assign({}, payload, { _auth: state.adminToken }));
+    if (!payload || typeof payload !== 'object') return JSON.stringify(payload);
+    var out = Object.assign({}, payload);
+    if (!opts.noAuth && state.adminToken) out._auth = state.adminToken;
+    // Параметры запуска ВКонтакте нужны серверу для проверки подписи (п. 1.2.2 правил VK Mini Apps).
+    if (state.launchQuery && (out.action === 'create' || out.action === 'survey')) {
+      out._launch = state.launchQuery;
     }
-    return JSON.stringify(payload);
+    if (out === payload) return JSON.stringify(payload);
+    return JSON.stringify(out);
   }
   function apiErrorFrom(res, data) {
     var err = new Error((data && data.error) || ('http_' + res.status));
@@ -1701,12 +1721,19 @@
   }
 
   /* ---------- VK Bridge ---------- */
-  /* Принудительно запрашиваем VK-разрешения: уведомления приложения — сразу,
-     сообщения сообщества — при входе в панель сотрудников. */
+  /* Разрешение на уведомления запрашиваем только по явному действию пользователя
+     (переключатель в профиле), а не при первом запуске — п. 2.6.3, 2.7.3 правил VK. */
   function vkAllowNotifications() {
     if (!window.vkBridge || !state.inVK) return;
     try {
       var p = window.vkBridge.send('VKWebAppAllowNotifications');
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+  function vkDenyNotifications() {
+    if (!window.vkBridge || !state.inVK) return;
+    try {
+      var p = window.vkBridge.send('VKWebAppDenyNotifications');
       if (p && p.catch) p.catch(function () {});
     } catch (e) {}
   }
@@ -1719,6 +1746,22 @@
       if (p && p.catch) p.catch(function () {});
     } catch (e) {}
   }
+  function stopAdminAudio() {
+    try { stopNewOrderRing(); } catch (e) {}
+    try { if (orderAudio) orderAudio.pause(); } catch (e) {}
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+  }
+  function launchParamsToQuery(lp) {
+    if (!lp || typeof lp !== 'object') return '';
+    var parts = [];
+    Object.keys(lp).forEach(function (k) {
+      if (k.indexOf('vk_') === 0 && lp[k] !== undefined && lp[k] !== null) {
+        parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(lp[k])));
+      }
+    });
+    if (lp.sign) parts.push('sign=' + encodeURIComponent(String(lp.sign)));
+    return parts.join('&');
+  }
   async function initVK() {
     if (!window.vkBridge) return;
     try {
@@ -1728,19 +1771,28 @@
       state.inVK = false;
       return;
     }
-    vkAllowNotifications();
+    try {
+      if (typeof window.vkBridge.subscribe === 'function') {
+        window.vkBridge.subscribe(function (e) {
+          var t = e && e.detail && e.detail.type;
+          if (t === 'VKWebAppViewHide') stopAdminAudio();
+        });
+      }
+    } catch (e) {}
     if (state.route.name === 'admin') vkAllowMessages();
-    // Переход по ссылке vk.com/app54970587#admin=1 из VK-сообщения: параметры после #
-    // ВК передаёт в launch-параметре hash — открываем сразу панель сотрудников.
-    if (state.route.name === 'home' || !state.route.name) {
-      try {
-        var lp = await window.vkBridge.send('VKWebAppGetLaunchParams');
+    // Параметры запуска: из location.search или через VK Bridge.
+    try {
+      var lp = await window.vkBridge.send('VKWebAppGetLaunchParams');
+      if (!state.launchQuery) state.launchQuery = launchParamsToQuery(lp);
+      // Переход по ссылке vk.com/app54970587#admin=1 из VK-сообщения: параметры после #
+      // ВК передаёт в launch-параметре hash — открываем сразу панель сотрудников.
+      if (state.route.name === 'home' || !state.route.name) {
         var lh = String(lp && lp.hash || '').replace(/^#/, '');
         if (lh && (/(?:^|[#&?])admin=1(?:$|&)/.test(lh) || /^(?:\/)?admin(?:\?|$)/.test(lh) || lh === 'admin=1')) {
           location.hash = '#/admin';
         }
-      } catch (e) {}
-    }
+      }
+    } catch (e) {}
     if (!state.user) {
       try {
         var info = await window.vkBridge.send('VKWebAppGetUserInfo');
@@ -4178,10 +4230,10 @@
 
   function openNotifySheet() {
     openSheet(
-      sheetHeader('Уведомления', 'Выберите, о чём писать вам в сообщениях сообщества.') +
+      sheetHeader('Уведомления', 'Приложение может присылать уведомления ВКонтакте о новинках и статусе заказа. Разрешение можно в любой момент отключить здесь или в настройках ВКонтакте.') +
       '<div style="margin-top:10px">' +
         '<div class="switch-row">' +
-          '<div class="switch-text"><b id="pref-news-label">Новинки</b><small>Сезонные напитки и десерты.</small></div>' +
+          '<div class="switch-text"><b id="pref-news-label">Новинки</b><small>Сезонные напитки, десерты и акции.</small></div>' +
           '<button type="button" class="switch" role="switch" aria-checked="' + (state.prefs.news ? 'true' : 'false') + '" aria-labelledby="pref-news-label" data-action="toggle-pref" data-pref="news" data-autofocus></button>' +
         '</div>' +
         '<div class="switch-row">' +
@@ -4203,6 +4255,10 @@
       '</div>' +
       '<div class="sheet-actions">' +
         '<a class="btn btn-cream btn-block" href="#/contacts">Контакты</a>' +
+      '</div>' +
+      '<div class="about-legal-links">' +
+        '<a class="btn btn-ghost btn-block" href="legal/terms.html" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>' +
+        '<a class="btn btn-ghost btn-block" href="legal/privacy.html" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>' +
       '</div>' +
       '<p class="sheet-note" style="text-align:center">Спасибо, что вы с нами ♡</p>'
     );
@@ -4507,14 +4563,13 @@
       case 'toggle-pref': {
         var pref = el.getAttribute('data-pref');
         if (!pref) return;
-        // Уведомления всегда включены — выключить нельзя
-        state.prefs[pref] = true;
+        state.prefs[pref] = !state.prefs[pref];
         saveJSON(LS.prefs, state.prefs);
-        el.setAttribute('aria-checked', 'true');
-        vkAllowNotifications();
-        vkAllowMessages();
+        el.setAttribute('aria-checked', state.prefs[pref] ? 'true' : 'false');
+        if (state.prefs.news || state.prefs.ordersReady) vkAllowNotifications();
+        else vkDenyNotifications();
         haptic('light');
-        toast('Уведомления включены');
+        toast(state.prefs[pref] ? 'Уведомления включены' : 'Уведомления отключены');
         break;
       }
       case 'admin-status': {
@@ -4974,6 +5029,39 @@
     setTimeout(finish, 8000);
   }
 
+  /* ---------- согласие с пользовательским соглашением и политикой (п. 1.1.4 правил VK) ---------- */
+  function legalAccepted() {
+    try {
+      var d = loadJSON(LS.legal, null);
+      return !!(d && d.version === LEGAL_VERSION && d.acceptedAt);
+    } catch (e) { return false; }
+  }
+  function initLegalGate() {
+    var gate = document.getElementById('legal-gate');
+    if (!gate) return;
+    if (legalAccepted()) {
+      gate.hidden = true;
+      document.documentElement.classList.remove('legal-locked');
+      return;
+    }
+    gate.hidden = false;
+    document.documentElement.classList.add('legal-locked');
+    var chk = document.getElementById('legal-gate-check-box');
+    var btn = document.getElementById('legal-gate-accept');
+    if (chk && btn) {
+      chk.checked = false;
+      btn.disabled = true;
+      chk.addEventListener('change', function () { btn.disabled = !chk.checked; });
+      btn.addEventListener('click', function () {
+        if (!chk.checked) return;
+        try { saveJSON(LS.legal, { version: LEGAL_VERSION, acceptedAt: Date.now() }); } catch (e) {}
+        gate.hidden = true;
+        document.documentElement.classList.remove('legal-locked');
+        haptic('light');
+      });
+    }
+  }
+
   /* ---------- старт ---------- */
   document.addEventListener('click', onDocumentClick);
   document.addEventListener('input', onDocumentInput);
@@ -4990,7 +5078,7 @@
   document.addEventListener('pointerdown', unlockIfStaff, { passive: true });
   document.addEventListener('keydown', unlockIfStaff);
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { stopNewOrderRing(); return; }
+    if (document.hidden) { stopAdminAudio(); return; }
     if (state.route.name === 'admin' && apiConfigured() && state.adminAuthed && state.adminToken) {
       unlockAnnouncements();
       loadAdminState();
@@ -5007,6 +5095,8 @@
       startPolling('admin');
     }
   });
+
+  initLegalGate();
 
   var initialHash = location.hash;
   if (!initialHash) {
