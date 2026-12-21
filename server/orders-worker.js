@@ -32,6 +32,7 @@ const MAX_ORDERS = 300;
 const MAX_SURVEYS = 500;
 const TOKEN_TTL_SEC = 12 * 60 * 60;
 const ALLOWED_STATUSES = ['new', 'preparing', 'ready', 'done', 'canceled'];
+const WELCOME_DISCOUNT = 100; // скидка на первый заказ пользователя в приложении
 
 /* Режим работы по дням недели: индекс 0 — воскресенье, 1 — понедельник, …, 6 — суббота. */
 const DEFAULT_WORK_HOURS = [
@@ -52,6 +53,7 @@ const RATE_LIMITS = {
   'survey':        { limit: 2,   window: 900 }, // анкеты: 2 за 15 минут
   'statuses':      { limit: 30,  window: 60 },  // проверка статусов своих заказов
   'catalog':       { limit: 120, window: 60 },  // публичное меню и акции
+  'welcome':       { limit: 60,  window: 60 },  // проверка доступности скидки за первый заказ
   'admin-login':   { limit: 5,   window: 300 }, // защита PIN от перебора
   'admin-state':   { limit: 60,  window: 60 },
   'admin-save-content': { limit: 30, window: 60 },
@@ -554,6 +556,7 @@ function vkOrderText(order) {
     lines.push('• ' + it.name + (it.opts ? ' (' + it.opts + ')' : '') + ' ×' + it.qty);
   });
   if (order.discount > 0) lines.push('Скидка 3=2 (Чикенбургер бесплатно): −' + order.discount + ' ₽');
+  if (order.welcomeDiscount > 0) lines.push('Скидка за первый заказ: −' + order.welcomeDiscount + ' ₽');
   if (order.pickup && order.pickup.label) lines.push('Самовывоз: ' + order.pickup.label);
   if (order.name) lines.push('Гость: ' + order.name + (order.phone ? ', ' + order.phone : ''));
   return lines.join('\n');
@@ -634,6 +637,14 @@ async function verifyVkLaunch(raw, env) {
   return { ok: true, userId: userId };
 }
 
+function welcomeEligible(state, vkUserId) {
+  if (!vkUserId) return false;
+  const orders = state && Array.isArray(state.orders) ? state.orders : [];
+  return !orders.some(function (o) {
+    return o && String(o.vkUserId || '') === String(vkUserId) && o.status !== 'canceled';
+  });
+}
+
 /* ---------- обработчики ---------- */
 async function handlePost(body, request, env, origin, nowMs) {
   const action = cleanStr(body.action, 32);
@@ -689,7 +700,8 @@ async function handlePost(body, request, env, origin, nowMs) {
     const chickenPrice = chicken && chicken.price ? chicken.price : 100;
     const freeBurgers = Math.min(Math.floor(burgerCount / 3), chickenCount);
     const discount = freeBurgers * chickenPrice;
-    const total = Math.max(0, subtotal - discount);
+    const welcomeDiscount = welcomeEligible(state, vkAuth.userId) ? Math.min(WELCOME_DISCOUNT, Math.max(0, subtotal - discount)) : 0;
+    const total = Math.max(0, subtotal - discount - welcomeDiscount);
     const pickup = pickupInfo(src.pickup, nowMs, schedule);
     if (!pickup) return fail('bad_pickup', 400, origin, env);
     const today = dateKey(moscowParts(nowMs));
@@ -708,6 +720,7 @@ async function handlePost(body, request, env, origin, nowMs) {
       items: items,
       subtotal: subtotal,
       discount: discount,
+      welcomeDiscount: welcomeDiscount,
       promo: discount > 0 ? '3=2' : '',
       total: total,
       pickup: pickup,
@@ -733,6 +746,15 @@ async function handlePost(body, request, env, origin, nowMs) {
       return true;
     });
     return json({ ok: true, catalog: { menu: state.catalog.menu, offers: offers, workHours: state.catalog.workHours } }, 200, origin, env);
+  }
+
+  if (action === 'welcome') {
+    const vkAuth = await verifyVkLaunch(body._launch, env);
+    if (!vkAuth.ok) return fail(vkAuth.code, vkAuth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
+    const rl = await rateLimit(env, 'welcome', request);
+    if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
+    const state = await readState(env);
+    return json({ ok: true, welcome: { amount: WELCOME_DISCOUNT, eligible: welcomeEligible(state, vkAuth.userId) } }, 200, origin, env);
   }
 
   if (action === 'survey') {

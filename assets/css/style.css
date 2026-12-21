@@ -3173,6 +3173,36 @@ html.legal-locked, html.legal-locked body { overflow: hidden !important; }
 .about-legal-links { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .about-legal-links .btn { height: 44px; font-size: 13.5px; }
 
+/* ---------- Приветственная скидка на первый заказ ---------- */
+.welcome-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(242, 214, 168, 0.28);
+  background: linear-gradient(135deg, rgba(242, 214, 168, 0.15), rgba(242, 214, 168, 0.055));
+  color: var(--cream-hi);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+}
+.welcome-banner-ico {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(242, 214, 168, 0.14);
+  color: #f2d6a8;
+}
+.welcome-banner-ico svg { width: 17px; height: 17px; }
+.welcome-banner-text { display: flex; flex-direction: column; gap: 2px; text-align: left; min-width: 0; }
+.welcome-banner-text b { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+.welcome-banner-text small { font-size: 11.5px; line-height: 1.3; color: var(--muted); }
+.home-brand .welcome-banner { margin-top: 16px; width: 100%; max-width: 330px; }
+.screen--menu .welcome-banner { margin: 10px var(--pad) 0; }
+.cart-promo-note--welcome { background: rgba(185, 214, 166, 0.10); border-color: rgba(185, 214, 166, 0.26); color: #cfe5bf; }
+
 /* ---------- Reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

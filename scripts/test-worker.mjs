@@ -41,9 +41,10 @@ async function call(method, pathName, body, opts = {}) {
   if (opts.ip) headers['CF-Connecting-IP'] = opts.ip;
   if (body !== undefined) {
     headers['Content-Type'] = opts.contentType || 'application/json';
-    if (typeof body !== 'string' && body && typeof body === 'object' && (body.action === 'create' || body.action === 'survey') && !body._launch && !opts.unsigned) {
+    if (typeof body !== 'string' && body && typeof body === 'object' && (body.action === 'create' || body.action === 'survey' || body.action === 'welcome') && !body._launch && !opts.unsigned) {
       const secret = (opts.env && opts.env.VK_APP_SECRET) || (opts.env && Object.prototype.hasOwnProperty.call(opts.env, 'VK_APP_SECRET') ? '' : VK_SECRET);
-      if (secret) body = Object.assign({}, body, { _launch: opts.launch || makeLaunchQuery({}, secret) });
+      const extra = opts.launchUser ? { vk_user_id: String(opts.launchUser) } : {};
+      if (secret) body = Object.assign({}, body, { _launch: opts.launch || makeLaunchQuery(extra, secret) });
     }
     body = typeof body === 'string' ? body : JSON.stringify(body);
   }
@@ -123,7 +124,9 @@ await test('create: validates required name/phone and server-side prices/status'
   const o = r.data.order;
   createdOrder = o;
   assert.equal(o.name, 'Иван');
-  assert.equal(o.total, 700); // 350 * 2
+  assert.equal(o.welcomeDiscount, 100); // скидка на первый заказ
+  assert.equal(o.discount, 0);
+  assert.equal(o.total, 600); // 350 * 2 − 100
   assert.equal(o.items[0].sum, 700);
   assert.equal(o.items[0].name, 'Бургер с мраморной говядиной большой');
   assert.equal(o.status, 'new');
@@ -610,6 +613,78 @@ await test('work hours: closed schedule rejects orders, open accepts, slots vali
 
   // Вернём «всегда открыто» для возможных будущих тестов
   await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: openHours }, auth);
+});
+
+await test('welcome discount: 100 ₽ only on first non-canceled order of VK user; status endpoint', async () => {
+  const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
+  const menu = [
+    { id: 'latte', name: 'Латте', desc: 'Латте', cat: 'coffee', price: 169, img: 'latte', hidden: false, options: [] },
+    { id: 'donut', name: 'Донат в ассортименте', desc: 'Донат', cat: 'desserts', price: 120, img: 'donat-assorti', hidden: false, options: [] },
+    { id: 'burger-beef', name: 'Бургер с мраморной говядиной большой', desc: 'Бургер', cat: 'burgers', price: 350, img: 'burger-beef', hidden: false, options: [] },
+    { id: 'chickenburger', name: 'Чикенбургер', desc: 'Бургер', cat: 'burgers', price: 100, img: 'chickenburger', hidden: false, options: [] }
+  ];
+  const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
+  assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
+
+  // свежий пользователь: скидка доступна
+  const w1 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.50', launchUser: '700001' });
+  assert.equal(w1.res.status, 200, JSON.stringify(w1.data));
+  assert.deepEqual(w1.data.welcome, { amount: 100, eligible: true });
+  const unsignedWelcome = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.51', unsigned: true });
+  assert.equal(unsignedWelcome.res.status, 401);
+
+  // первый заказ: −100 ₽
+  const o1 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Первый', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'latte', qty: 1 }, { id: 'donut', qty: 1 }] }
+  }, { ip: '10.0.0.52', launchUser: '700001' });
+  assert.equal(o1.res.status, 200, JSON.stringify(o1.data));
+  assert.equal(o1.data.order.subtotal, 289);
+  assert.equal(o1.data.order.welcomeDiscount, 100);
+  assert.equal(o1.data.order.total, 189);
+
+  // скидка использована
+  const w2 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.53', launchUser: '700001' });
+  assert.deepEqual(w2.data.welcome, { amount: 100, eligible: false });
+  const o2 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Первый', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
+  }, { ip: '10.0.0.54', launchUser: '700001' });
+  assert.equal(o2.res.status, 200, JSON.stringify(o2.data));
+  assert.equal(o2.data.order.welcomeDiscount, 0);
+  assert.equal(o2.data.order.total, 120);
+
+  // другой пользователь: скидка складывается с акцией 3=2 и не уводит итог в минус
+  const o3 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Второй', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
+      { id: 'burger-beef', qty: 2 }, { id: 'chickenburger', qty: 1 }, { id: 'donut', qty: 1 }
+    ] }
+  }, { ip: '10.0.0.55', launchUser: '700002' });
+  assert.equal(o3.res.status, 200, JSON.stringify(o3.data));
+  assert.equal(o3.data.order.subtotal, 920);
+  assert.equal(o3.data.order.discount, 100);
+  assert.equal(o3.data.order.welcomeDiscount, 100);
+  assert.equal(o3.data.order.total, 720);
+
+  // отменённый первый заказ не сжигает скидку
+  const o4 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Третий', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
+  }, { ip: '10.0.0.56', launchUser: '700003' });
+  assert.equal(o4.data.order.total, 20);
+  const cancel = await call('POST', '/api', { action: 'status', id: o4.data.order.id, status: 'canceled' }, auth);
+  assert.equal(cancel.res.status, 200, JSON.stringify(cancel.data));
+  const w3 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.57', launchUser: '700003' });
+  assert.deepEqual(w3.data.welcome, { amount: 100, eligible: true });
+  const o5 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Третий', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
+  }, { ip: '10.0.0.58', launchUser: '700003' });
+  assert.equal(o5.data.order.welcomeDiscount, 100);
+  assert.equal(o5.data.order.total, 20);
+
+  // скидка не больше суммы заказа
+  const o6 = await call('POST', '/api', {
+    action: 'create', order: { name: 'Четвёртый', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
+  }, { ip: '10.0.0.59', launchUser: '700004' });
+  assert.equal(o6.data.order.welcomeDiscount, 100);
+  assert.equal(o6.data.order.total, 20);
 });
 
 console.log('\nWorker tests passed: ' + passed);

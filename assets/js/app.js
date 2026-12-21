@@ -93,7 +93,8 @@
     adminSound: 'cafe_dark_admin_sound_v2',
     catalog: 'cafe_dark_catalog_v1',
     apiUrl: 'cafe_dark_api_url_v2',
-    legal: 'cafe_legal_accept_v1'
+    legal: 'cafe_legal_accept_v1',
+    welcome: 'cafe_welcome_used_v1'
   };
   var LEGAL_VERSION = '2026-12-20';
   function readLaunchQueryFromLocation() {
@@ -220,6 +221,7 @@
     user: loadJSON(LS.user, null),
     pickup: normalizePickup(loadJSON(LS.pickup, { mode: 'asap', slot: '' })),
     workHours: sanitizeWorkHours(CFG.workHours, FALLBACK_WORK_HOURS),
+    welcome: { eligible: false, amount: 100, loaded: false, checkedAt: 0 },
     launchQuery: readLaunchQueryFromLocation(),
     inVK: false,
     route: { name: 'home', params: {} },
@@ -417,6 +419,8 @@
     if (!isFinite(total)) total = items.reduce(function (s, it) { return s + it.sum; }, 0);
     var discount = Number(o.discount);
     if (!isFinite(discount) || discount < 0) discount = 0;
+    var welcomeDiscount = Number(o.welcomeDiscount);
+    if (!isFinite(welcomeDiscount) || welcomeDiscount < 0) welcomeDiscount = 0;
     var ps = o.pickup && typeof o.pickup === 'object' ? o.pickup : {};
     var rawStatus = STATUS[o.status] ? o.status : 'new';
     var history = (Array.isArray(o.history) ? o.history : []).slice(-40).map(function (h) {
@@ -435,6 +439,7 @@
       phone: String(o.phone == null ? '' : o.phone).slice(0, 25),
       items: items,
       discount: discount,
+      welcomeDiscount: welcomeDiscount,
       promo: o.promo ? String(o.promo).slice(0, 40) : '',
       total: total,
       pickup: {
@@ -755,7 +760,7 @@
     var out = Object.assign({}, payload);
     if (!opts.noAuth && state.adminToken) out._auth = state.adminToken;
     // Параметры запуска ВКонтакте нужны серверу для проверки подписи (п. 1.2.2 правил VK Mini Apps).
-    if (state.launchQuery && (out.action === 'create' || out.action === 'survey')) {
+    if (state.launchQuery && (out.action === 'create' || out.action === 'survey' || out.action === 'welcome')) {
       out._launch = state.launchQuery;
     }
     if (out === payload) return JSON.stringify(payload);
@@ -1256,6 +1261,9 @@
     if (name === 'menu' || name === 'home' || name === 'cart' || name === 'about' || name === 'contacts') {
       loadCatalogFromApi();
     }
+    if (name === 'home' || name === 'menu' || name === 'cart' || name === 'profile' || name === 'item') {
+      loadWelcomeStatus();
+    }
     if (name === 'orders') {
       loadCustomerStatuses();
       startPolling('orders');
@@ -1437,6 +1445,31 @@
     for (var i = 0; i < freeCount; i++) discount += sorted[i];
     return discount;
   }
+  function welcomeEligible() {
+    if (apiConfigured()) return !!(state.welcome && state.welcome.eligible);
+    return !loadJSON(LS.welcome, false);
+  }
+  function welcomeAmount() {
+    var a = Number(state.welcome && state.welcome.amount);
+    return isFinite(a) && a > 0 ? Math.min(100, a) : 100;
+  }
+  function loadWelcomeStatus() {
+    if (!apiConfigured() || !state.launchQuery) return;
+    if (state.welcome && state.welcome.loaded && Date.now() - (state.welcome.checkedAt || 0) < 15000) return;
+    apiRequest({ action: 'welcome' }).then(function (data) {
+      var w = data && data.welcome;
+      if (!w) return;
+      state.welcome = { eligible: !!w.eligible, amount: Number(w.amount) || 100, loaded: true, checkedAt: Date.now() };
+      rerenderKeepScroll(['home', 'menu', 'cart', 'profile', 'item']);
+    }).catch(function () {});
+  }
+  function welcomeBannerHTML() {
+    if (!welcomeEligible()) return '';
+    return '<div class="welcome-banner" role="note">' +
+      '<span class="welcome-banner-ico" aria-hidden="true">' + icon('star') + '</span>' +
+      '<span class="welcome-banner-text"><b>Скидка 100 ₽ на первый заказ</b><small>Применится автоматически в корзине</small></span>' +
+    '</div>';
+  }
   function totals() {
     var lines = cartLines();
     var subtotal = 0;
@@ -1456,7 +1489,13 @@
     var freeBurgers = Math.min(sets, chickenCount);
     var discount = freeBurgers * chickenPrice;
     var missingChicken = Math.max(0, sets - freeBurgers);
-    return { lines: lines, subtotal: subtotal, discount: discount, total: Math.max(0, subtotal - discount), freeBurgers: freeBurgers, missingChicken: missingChicken };
+    var canWelcome = welcomeEligible();
+    var welcome = canWelcome ? Math.min(welcomeAmount(), Math.max(0, subtotal - discount)) : 0;
+    var total = Math.max(0, subtotal - discount - welcome);
+    return {
+      lines: lines, subtotal: subtotal, discount: discount, welcome: welcome, welcomeEligible: canWelcome,
+      total: total, freeBurgers: freeBurgers, missingChicken: missingChicken
+    };
   }
   function addToCart(id, qty, opts) {
     var item = CAFE.getItem(id);
@@ -1793,6 +1832,7 @@
         }
       }
     } catch (e) {}
+    loadWelcomeStatus();
     if (!state.user) {
       try {
         var info = await window.vkBridge.send('VKWebAppGetUserInfo');
@@ -1885,6 +1925,7 @@
           '<img class="home-logo" src="assets/img/logo.webp" width="136" height="136" alt="Логотип кофейни «Кофе и десерты»" fetchpriority="high">' +
           '<h1 class="home-title">Кофе<br>и Десерты</h1>' +
           '<p class="home-sub">Уютная кофейня рядом с вами ' + icon('heart') + '</p>' +
+          welcomeBannerHTML() +
         '</div>' +
         '<a class="btn btn-cream btn-arrow home-cta" href="#/menu">Перейти в меню ' + icon('arrow') + '</a>' +
       '</div>';
@@ -1986,7 +2027,9 @@
     var needChicken = !full && !hasChicken && pick.length === 2;
     var valid = full && hasChicken;
     var discount = valid ? chickenPrice : 0;
-    var total = Math.max(0, subtotal - discount);
+    var canWelcome = welcomeEligible();
+    var welcome = canWelcome ? Math.min(welcomeAmount(), Math.max(0, subtotal - discount)) : 0;
+    var total = Math.max(0, subtotal - discount - welcome);
     var buttons = burgers.map(function (b) {
       var c = counts[b.id] || 0;
       var isChicken = b.id === 'chickenburger';
@@ -2013,6 +2056,7 @@
         '<div class="promo-sum-row"><span>Сумма</span><span>' + esc(money(subtotal)) + '</span></div>' +
         (discount > 0
           ? '<div class="promo-sum-row promo-sum-row--discount"><span>Скидка 3=2 (Чикенбургер бесплатно)</span><span>−' + esc(money(discount)) + '</span></div>' +
+            (welcome > 0 ? '<div class="promo-sum-row promo-sum-row--discount"><span>Скидка за первый заказ</span><span>−' + esc(money(welcome)) + '</span></div>' : '') +
             '<div class="promo-sum-row promo-sum-row--total"><span>Итого</span><strong>' + esc(money(total)) + '</strong></div>'
           : needChicken
             ? '<div class="promo-hint">Остался Чикенбургер — он бесплатно.</div>'
@@ -2056,6 +2100,7 @@
         topbar({ title: 'Меню', fallback: '#/home', right: searchBtn }) +
         '<nav class="chips" aria-label="Категории меню">' + chips + '</nav>' +
         searchBar +
+        welcomeBannerHTML() +
         offersHTML() +
         '<div class="dish-list" id="dish-list">' + dishListHTML(catId, q) + '</div>' +
       '</div>';
@@ -2191,6 +2236,7 @@
             pickupHTML() +
             (t.discount > 0 ? '<div class="cart-promo-note">Акция 3=2: Чикенбургер бесплатно −' + esc(money(t.discount)) + '</div>' : '') +
             (t.missingChicken > 0 ? '<div class="cart-promo-note">Акция 3=2: в наборе обязателен Чикенбургер — добавьте его в заказ, и он будет бесплатным</div>' : '') +
+            (t.welcome > 0 ? '<div class="cart-promo-note cart-promo-note--welcome">Скидка за первый заказ −' + esc(money(t.welcome)) + '</div>' : '') +
             '<div class="cart-total">' +
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
@@ -2481,6 +2527,7 @@
           '</div>' +
           '<div class="admin-items">' + items +
             (o.discount > 0 ? '<div class="admin-item admin-item--discount"><span>Акция 3=2</span><span>−' + esc(money(o.discount)) + '</span></div>' : '') +
+            (o.welcomeDiscount > 0 ? '<div class="admin-item admin-item--discount"><span>Скидка за первый заказ</span><span>−' + esc(money(o.welcomeDiscount)) + '</span></div>' : '') +
           '</div>' +
           '<div class="admin-total"><span>Итого</span><b>' + esc(money(o.total)) + '</b></div>' +
           hist +
@@ -3636,6 +3683,9 @@
         var discountLine = o.discount > 0
           ? '<div class="order-line order-line--discount"><span>Акция 3=2</span><span>−' + esc(money(o.discount)) + '</span></div>'
           : '';
+        if (o.welcomeDiscount > 0) {
+          discountLine += '<div class="order-line order-line--discount"><span>Скидка за первый заказ</span><span>−' + esc(money(o.welcomeDiscount)) + '</span></div>';
+        }
         return '' +
           '<article class="order-card order-card--' + st + '">' +
             '<div class="order-head">' +
@@ -3851,6 +3901,7 @@
       sheetHeader('Оформление заказа', 'Самовывоз · ' + esc(CFG.address) + '<br>Забрать: ' + esc(pickupOrderInfo().sheet)) +
       '<div class="sheet-lines">' + lines +
         (t.discount > 0 ? '<div class="sheet-line sheet-line--discount"><span>Акция 3=2 (Чикенбургер бесплатно)</span><span>−' + esc(money(t.discount)) + '</span></div>' : '') +
+        (t.welcome > 0 ? '<div class="sheet-line sheet-line--discount"><span>Скидка за первый заказ</span><span>−' + esc(money(t.welcome)) + '</span></div>' : '') +
       '</div>' +
       '<div class="sheet-total"><span>Итого</span><strong>' + esc(money(t.total)) + '</strong></div>' +
       '<p class="sheet-note sheet-note--code">После оформления вы получите номер заказа — покажите его на кассе.</p>' +
@@ -4145,6 +4196,13 @@
       state.orders.unshift(order);
       if (state.orders.length > 60) state.orders = state.orders.slice(0, 60);
       saveJSON(LS.orders, state.orders);
+      // приветственная скидка доступна только на первый заказ
+      if (!apiConfigured()) {
+        saveJSON(LS.welcome, true);
+        state.welcome = { eligible: false, amount: 100, loaded: true, checkedAt: Date.now() };
+      } else if (order.welcomeDiscount > 0 || state.welcome.eligible) {
+        state.welcome = { eligible: false, amount: state.welcome.amount || 100, loaded: true, checkedAt: Date.now() };
+      }
       clearCart();
       state.pickup = { mode: 'asap', slot: '', day: '' };
       saveJSON(LS.pickup, state.pickup);
@@ -4185,6 +4243,7 @@
       items: t.lines.map(function (l) { return { id: l.id, name: l.item.name, opts: l.label, qty: l.qty, price: l.price, sum: l.sum }; }),
       subtotal: t.subtotal,
       discount: t.discount,
+      welcomeDiscount: t.welcome,
       promo: t.discount > 0 ? '3=2' : '',
       total: t.total,
       pickup: pickup,
