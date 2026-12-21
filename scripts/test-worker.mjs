@@ -548,12 +548,19 @@ await test('request hardening: size limit, content-type, bad JSON, unknown actio
   assert.equal(unknown.res.status, 400);
 });
 
-await test('work hours: closed schedule rejects orders, open accepts, slots validated, admin saves schedule', async () => {
+await test('work hours: order anytime, pickup only during working hours; slots validated, admin saves schedule', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
     { id: 'latte', name: 'Латте', desc: 'Латте', cat: 'coffee', price: 169, img: 'latte', hidden: false, options: [] },
     { id: 'donut', name: 'Донат в ассортименте', desc: 'Донат', cat: 'desserts', price: 120, img: 'donat-assorti', hidden: false, options: [] }
   ];
+  const msk = new Date(Date.now() + 3 * 3600 * 1000);
+  const tomorrow = new Date(Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate() + 1));
+  const dateKey = tomorrow.getUTCFullYear() + '-' + String(tomorrow.getUTCMonth() + 1).padStart(2, '0') + '-' + String(tomorrow.getUTCDate()).padStart(2, '0');
+  const todayIdx = msk.getUTCDay();
+  const tomorrowIdx = tomorrow.getUTCDay();
+
+  // Если кафе не работает вообще — «Заберу сразу» оформить нельзя
   const closedHours = [null, null, null, null, null, null, null];
   const savedClosed = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: closedHours }, auth);
   assert.equal(savedClosed.res.status, 200, JSON.stringify(savedClosed.data));
@@ -561,8 +568,26 @@ await test('work hours: closed schedule rejects orders, open accepts, slots vali
   const closedOrder = await call('POST', '/api', {
     action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'latte', qty: 1 }] }
   }, { ip: '10.0.0.32' });
-  assert.equal(closedOrder.res.status, 409);
-  assert.equal(closedOrder.data.error, 'closed');
+  assert.equal(closedOrder.res.status, 400);
+  assert.equal(closedOrder.data.error, 'bad_pickup');
+
+  // Сегодня закрыто, завтра 10:00–18:00: заказ можно оформить сейчас, но только на завтра
+  const tomorrowOnly = Array.from({ length: 7 }, () => null);
+  tomorrowOnly[tomorrowIdx] = { open: '10:00', close: '18:00' };
+  const savedTomorrow = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: tomorrowOnly }, auth);
+  assert.equal(savedTomorrow.res.status, 200, JSON.stringify(savedTomorrow.data));
+  const asapClosed = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'latte', qty: 1 }] }
+  }, { ip: '10.0.0.36' });
+  assert.equal(asapClosed.res.status, 400);
+  assert.equal(asapClosed.data.error, 'bad_pickup');
+  const preorderTomorrow = await call('POST', '/api', {
+    action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'slot', slot: '12:00', day: dateKey }, items: [{ id: 'latte', qty: 1 }] }
+  }, { ip: '10.0.0.37' });
+  assert.equal(preorderTomorrow.res.status, 200, JSON.stringify(preorderTomorrow.data));
+  assert.equal(preorderTomorrow.data.order.pickup.mode, 'slot');
+  assert.equal(preorderTomorrow.data.order.pickup.slot, '12:00');
+  assert.equal(preorderTomorrow.data.order.pickup.day, dateKey);
 
   // Открыто сегодня и все дни: 00:00–23:59
   const openHours = Array.from({ length: 7 }, () => ({ open: '00:00', close: '23:59' }));
@@ -577,9 +602,6 @@ await test('work hours: closed schedule rejects orders, open accepts, slots vali
   assert.equal(openOrder.res.status, 200, JSON.stringify(openOrder.data));
 
   // Слот на завтра в рабочих часах
-  const msk = new Date(Date.now() + 3 * 3600 * 1000);
-  const tomorrow = new Date(Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate() + 1));
-  const dateKey = tomorrow.getUTCFullYear() + '-' + String(tomorrow.getUTCMonth() + 1).padStart(2, '0') + '-' + String(tomorrow.getUTCDate()).padStart(2, '0');
   const slotOrder = await call('POST', '/api', {
     action: 'create', order: { name: 'Гость', phone: '+79001234567', pickup: { mode: 'slot', slot: '12:00', day: dateKey }, items: [{ id: 'latte', qty: 1 }] }
   }, { ip: '10.0.0.34' });
@@ -589,8 +611,6 @@ await test('work hours: closed schedule rejects orders, open accepts, slots vali
   assert.equal(slotOrder.data.order.pickup.day, dateKey);
 
   // Сегодня открыто, а завтра окно 14:00–16:00 — слот 12:00 отклоняется
-  const todayIdx = msk.getUTCDay();
-  const tomorrowIdx = tomorrow.getUTCDay();
   const narrowHours = Array.from({ length: 7 }, () => null);
   narrowHours[todayIdx] = { open: '00:00', close: '23:59' };
   narrowHours[tomorrowIdx] = { open: '14:00', close: '16:00' };

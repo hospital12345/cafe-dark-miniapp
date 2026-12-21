@@ -387,7 +387,7 @@
     if (code === 'phone_invalid') return 'Проверьте номер телефона: нужно 10–15 цифр.';
     if (code === 'bad_items' || code === 'bad_order') return 'Не удалось проверить состав заказа. Обновите корзину и попробуйте снова.';
     if (code === 'closed') return 'Сейчас кафе закрыто. Заказ можно оформить только в рабочее время: ' + scheduleSummaryText() + '.';
-    if (code === 'bad_pickup') return 'Выбранное время самовывоза недоступно. Выберите другое время.';
+    if (code === 'bad_pickup') return 'Выбранное время самовывоза недоступно. Выберите время в рабочие часы кофейни.';
     if (code === 'vk_auth_failed') return 'Не удалось подтвердить вход ВКонтакте. Откройте приложение по ссылке vk.com/app54970587 и попробуйте снова.';
     if (code === 'vk_auth_not_configured') return 'Сервер авторизации ВКонтакте ещё не настроен. Попробуйте позже.';
     if (code === 'network_error' || !err || err.name === 'TypeError' || !err.status) return 'Нет связи с сервером. Проверьте интернет или откройте ссылку в Safari/Chrome.';
@@ -1557,7 +1557,7 @@
     if (today) {
       var om = hhmmToMin(today.open), cm = hhmmToMin(today.close);
       if (om >= 0 && cm > om && p.minutes >= om && p.minutes < cm) {
-        return { open: true, entry: today, closeAt: today.close, text: 'Сейчас открыто · до ' + today.close };
+        return { open: true, canAsap: p.minutes + 15 <= cm, entry: today, closeAt: today.close, text: 'Сейчас открыто · до ' + today.close };
       }
     }
     var nextOffset = -1, nextEntry = null;
@@ -1573,11 +1573,11 @@
         nextOffset = d; nextEntry = ent; break;
       }
     }
-    if (!nextEntry) return { open: false, entry: null, text: 'Сейчас закрыто' };
+    if (!nextEntry) return { open: false, canAsap: false, entry: null, text: 'Сейчас закрыто' };
     var target = moscowDayOffset(now, nextOffset);
     var when = nextOffset === 0 ? 'сегодня' : nextOffset === 1 ? 'завтра' : DAY_NAMES_PREP[target.weekday];
     var atText = nextOffset <= 1 ? (when + ' в ' + nextEntry.open) : (when + ', ' + nextEntry.open);
-    return { open: false, entry: nextEntry, nextOffset: nextOffset, text: 'Сейчас закрыто · откроемся ' + atText };
+    return { open: false, canAsap: false, entry: nextEntry, nextOffset: nextOffset, text: 'Сейчас закрыто · откроемся ' + atText };
   }
   function buildSlots(now) {
     now = now || new Date();
@@ -1612,23 +1612,30 @@
     }
     return [];
   }
+  function slotPickupInfo(s, slots) {
+    var dayWord = s.dayOffset === 0 ? 'сегодня' : s.dayOffset === 1 ? 'завтра' : DAY_NAMES_PREP[s.weekday];
+    var dayCap = s.dayOffset === 0 ? 'Сегодня' : s.dayOffset === 1 ? 'Завтра' : DAY_NAMES_CAP_PREP[s.weekday];
+    return {
+      mode: 'slot', slot: s.value, day: s.date, dayOffset: s.dayOffset, weekday: s.weekday,
+      dayWord: dayWord, dayCap: dayCap, slots: slots, time: s.value,
+      label: dayWord + ', ' + s.value
+    };
+  }
   function pickupInfo() {
     var slots = buildSlots();
     var p = normalizePickup(state.pickup);
+    var ws = workStatus();
     if (p.mode === 'slot') {
       for (var i = 0; i < slots.length; i++) {
         var s = slots[i];
-        if (s.value === p.slot && (!p.day || s.date === p.day)) {
-          var dayWord = s.dayOffset === 0 ? 'сегодня' : s.dayOffset === 1 ? 'завтра' : DAY_NAMES_PREP[s.weekday];
-          var dayCap = s.dayOffset === 0 ? 'Сегодня' : s.dayOffset === 1 ? 'Завтра' : DAY_NAMES_CAP_PREP[s.weekday];
-          return {
-            mode: 'slot', slot: s.value, day: s.date, dayOffset: s.dayOffset, weekday: s.weekday,
-            dayWord: dayWord, dayCap: dayCap, slots: slots, time: s.value,
-            label: dayWord + ', ' + s.value
-          };
-        }
+        if (s.value === p.slot && (!p.day || s.date === p.day)) return slotPickupInfo(s, slots);
       }
     }
+    // «Заберу сразу» доступен только в рабочие часы; вне их предлагаем ближайший слот.
+    if (ws.canAsap) {
+      return { mode: 'asap', slot: '', day: '', dayOffset: 0, slots: slots, time: '', label: 'примерно через 15 минут' };
+    }
+    if (slots.length) return slotPickupInfo(slots[0], slots);
     return { mode: 'asap', slot: '', day: '', dayOffset: 0, slots: slots, time: '', label: 'примерно через 15 минут' };
   }
   function pickupOrderInfo() {
@@ -1648,7 +1655,7 @@
     if (ws.open) {
       return '<div class="hours-note hours-note--open" role="status"><span class="hours-dot" aria-hidden="true"></span><span>' + esc(ws.text) + ' · заказы принимаются</span></div>';
     }
-    return '<div class="hours-note hours-note--closed" role="status"><span class="hours-dot" aria-hidden="true"></span><span>' + esc(ws.text) + '. Заказы принимаются только в рабочее время: ' + esc(scheduleSummaryText()) + '.</span></div>';
+    return '<div class="hours-note hours-note--closed" role="status"><span class="hours-dot" aria-hidden="true"></span><span>' + esc(ws.text) + '. Заказ можно оформить уже сейчас — забрать его можно будет в рабочее время: ' + esc(scheduleSummaryText()) + '.</span></div>';
   }
 
   /* ---------- рекомендации «добавить к заказу» ---------- */
@@ -1713,6 +1720,7 @@
   }
   function pickupHTML() {
     var info = pickupInfo();
+    var ws = workStatus();
     var slots = info.slots;
     var hasSlots = slots.length > 0;
     var allLater = hasSlots && slots[0].dayOffset > 0;
@@ -1729,19 +1737,22 @@
       laterMain = 'Заберу ко времени';
       laterSub = 'выбрать время';
     }
-    var note = '';
+    var note = 'Выберите удобное время:';
     if (allLater) {
       var s0 = slots[0];
       var when = s0.dayOffset === 1 ? 'завтра' : DAY_NAMES_PREP[s0.weekday];
       note = 'Сегодня уже не успеем — ближайшее время ' + when + ':';
+    } else if (!ws.open) {
+      note = 'Сейчас кафе закрыто — выберите время самовывоза:';
     }
+    var asapSub = ws.canAsap ? 'примерно 15 минут' : (ws.open ? 'не успеем до закрытия' : 'сейчас закрыто');
     return '' +
       '<section class="pickup" aria-label="Когда забрать заказ">' +
         '<h2 class="pickup-title">Когда забрать</h2>' +
         '<div class="pickup-modes">' +
-          '<button type="button" class="pickup-mode" data-action="pickup-asap" aria-pressed="' + (info.mode === 'asap' ? 'true' : 'false') + '"' + (hasSlots ? '' : ' disabled') + '>' +
+          '<button type="button" class="pickup-mode" data-action="pickup-asap" aria-pressed="' + (info.mode === 'asap' ? 'true' : 'false') + '"' + (ws.canAsap ? '' : ' disabled') + '>' +
             '<span class="pickup-mode-main">Заберу сразу</span>' +
-            '<span class="pickup-mode-sub">примерно 15 минут</span>' +
+            '<span class="pickup-mode-sub">' + asapSub + '</span>' +
           '</button>' +
           '<button type="button" class="pickup-mode" data-action="pickup-later" aria-pressed="' + (info.mode === 'slot' ? 'true' : 'false') + '"' + (hasSlots ? '' : ' disabled') + '>' +
             '<span class="pickup-mode-main">' + laterMain + '</span>' +
@@ -1752,7 +1763,7 @@
           ? '<p class="slots-note">Сейчас нет доступного времени для самовывоза.</p>'
           : (info.mode === 'slot'
             ? '<div class="slots-wrap">' +
-                '<p class="slots-note">' + (allLater ? esc(note) : 'Выберите удобное время:') + '</p>' +
+                '<p class="slots-note">' + esc(note) + '</p>' +
                 '<div class="slots" role="group" aria-label="Время самовывоза">' + chips + '</div>' +
               '</div>'
             : '')) +
@@ -2208,7 +2219,7 @@
   function cartHTML() {
     var t = totals();
     var hasItems = t.lines.length > 0;
-    var ws = workStatus();
+    var hasPickup = pickupInfo().slots.length > 0;
     var right = '<button type="button" class="icon-btn icon-btn--danger" data-action="clear-cart" aria-label="Очистить корзину"' + (hasItems ? '' : ' disabled') + '>' + icon('trash') + '</button>';
     var suggestions = hasItems ? getSuggestions(null, 4) : [];
 
@@ -2241,8 +2252,8 @@
               '<span class="cart-total-label">Итого</span>' +
               '<span class="cart-total-sum">' + esc(money(t.total)) + '</span>' +
             '</div>' +
-            '<button type="button" class="btn btn-cream btn-block" data-action="checkout"' + (ws.open ? '' : ' disabled aria-disabled="true"') + '>Оформить заказ</button>' +
-            (!ws.open ? '<p class="hours-footnote">Оформление заказа откроется в рабочее время.</p>' : '') +
+            '<button type="button" class="btn btn-cream btn-block" data-action="checkout"' + (hasPickup ? '' : ' disabled aria-disabled="true"') + '>Оформить заказ</button>' +
+            (!hasPickup ? '<p class="hours-footnote">Сейчас нет доступного времени для самовывоза.</p>' : '') +
           '</div>' +
         '</div>' +
       '</div>';
@@ -2269,7 +2280,7 @@
               '</div>' +
             '</div>' +
             '<div class="hours-rows">' + scheduleRowsHTML(getWorkHours()) + '</div>' +
-            '<p class="hours-note-text">Заказы через приложение принимаются только в рабочее время.</p>' +
+            '<p class="hours-note-text">Заказ можно оформить в любое время, а забрать — в рабочее время кофейни.</p>' +
           '</section>' +
           '<div class="about-actions">' +
             '<a class="about-action" href="#/reviews">' +
@@ -3887,9 +3898,8 @@
   function openCheckout() {
     var t = totals();
     if (!t.lines.length) return;
-    var ws = workStatus();
-    if (!ws.open) {
-      toast(ws.text + '. Заказы принимаются только в рабочее время.');
+    if (!pickupInfo().slots.length) {
+      toast('Сейчас нет доступного времени для самовывоза.');
       return;
     }
     var lines = t.lines.map(function (l) {
@@ -4167,10 +4177,9 @@
     var t = totals();
     if (!t.lines.length) { closeSheet(); render(); return; }
 
-    var ws = workStatus();
-    if (!ws.open) {
+    if (!pickupInfo().slots.length) {
       if (apiErr) {
-        apiErr.textContent = 'Сейчас кафе закрыто. Заказ можно оформить только в рабочее время: ' + scheduleSummaryText() + '.';
+        apiErr.textContent = 'Сейчас нет доступного времени для самовывоза. Попробуйте позже.';
         apiErr.hidden = false;
       }
       haptic('light');

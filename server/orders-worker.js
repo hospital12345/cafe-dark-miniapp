@@ -248,6 +248,14 @@ function isOpenAt(schedule, nowMs) {
   const cm = hhmmToMin(day.close);
   return om >= 0 && cm > om && p.minutes >= om && p.minutes < cm;
 }
+function canPickupAsap(schedule, nowMs) {
+  const p = moscowParts(nowMs);
+  const day = Array.isArray(schedule) ? schedule[p.weekday] : null;
+  if (!day) return false;
+  const om = hhmmToMin(day.open);
+  const cm = hhmmToMin(day.close);
+  return om >= 0 && cm > om && p.minutes >= om && p.minutes + 15 <= cm;
+}
 function dayKeyUtc(mid) {
   const d = new Date(mid);
   return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
@@ -364,15 +372,15 @@ function priceItem(raw, catalogMenu) {
 }
 function pickupInfo(raw, nowMs, workHours) {
   const schedule = sanitizeWorkHours(workHours, DEFAULT_WORK_HOURS);
+  const asap = { mode: 'asap', slot: '', day: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
   const mode = raw && raw.mode === 'slot' ? 'slot' : 'asap';
   if (mode === 'asap') {
-    return { mode: 'asap', slot: '', day: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
+    // «Заберу сразу» возможно только в рабочие часы и с запасом ~15 минут до закрытия.
+    return canPickupAsap(schedule, nowMs) ? asap : null;
   }
   const slot = cleanStr(raw.slot, 5);
   const slotMin = hhmmToMin(slot);
-  if (slotMin < 0) {
-    return { mode: 'asap', slot: '', day: '', label: 'примерно через 15 минут', title: 'Самовывоз сейчас, примерно через 15 минут', sheet: 'сегодня, примерно через 15 минут' };
-  }
+  if (slotMin < 0) return canPickupAsap(schedule, nowMs) ? asap : null;
   const now = moscowParts(nowMs);
   const baseMid = Date.UTC(now.y, now.m - 1, now.day);
   let offset = -1;
@@ -680,7 +688,6 @@ async function handlePost(body, request, env, origin, nowMs) {
     if (!Array.isArray(src.items) || !src.items.length || src.items.length > 30) return fail('bad_items', 400, origin, env);
     const state = await readState(env);
     const schedule = sanitizeWorkHours(state.catalog.workHours, DEFAULT_WORK_HOURS);
-    if (!isOpenAt(schedule, nowMs)) return fail('closed', 409, origin, env);
     const items = [];
     for (let i = 0; i < src.items.length; i++) {
       const priced = priceItem(src.items[i], state.catalog.menu);
