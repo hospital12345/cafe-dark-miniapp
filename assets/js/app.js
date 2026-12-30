@@ -1327,6 +1327,7 @@
     lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
     receipt: '<path d="M6.2 3.8h11.6v16.4l-2.3-1.5-1.75 1.5L12 18.7l-1.75 1.5-1.75-1.5-2.3 1.5V3.8Z"/><path d="M9.2 8.4h5.6M9.2 11.8h5.6M9.2 15.2h3.6"/>',
     refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.8v4.4h-4.4"/>',
+    snow: '<path d="M12 2.8v18.4"/><path d="M4.1 7.4 19.9 16.6"/><path d="M19.9 7.4 4.1 16.6"/><path d="m9.4 4.4 2.6 2.4 2.6-2.4"/><path d="m9.4 19.6 2.6-2.4 2.6 2.4"/><path d="m5 10.3 3.1-.7-.7-3.1"/><path d="m19 13.7-3.1.7.7 3.1"/><path d="m19 10.3-3.1-.7.7-3.1"/><path d="m5 13.7 3.1.7-.7 3.1"/>',
     edit: '<path d="M4.5 19.5h4l10.2-10.2a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4.5 15.5v4Z"/><path d="m13.5 6.5 4 4"/>'
   };
   function icon(name, cls) {
@@ -1924,12 +1925,29 @@
       '<h1 class="topbar-title">' + esc(opts.title) + '</h1>' + right + '</header>';
   }
 
+  function homeSnowHTML() {
+    var out = '<div class="home-snow" aria-hidden="true">';
+    for (var i = 0; i < 30; i++) {
+      var left = (i * 37 + 7) % 100;
+      var size = i % 5 === 0 ? 22 : (i % 4 === 0 ? 16 : (i % 3 === 0 ? 11 : 7));
+      var dur = 9 + (i * 7) % 12;
+      var delay = -((i * 13) % 19);
+      var drift = ((i * 17) % 90) - 45;
+      var op = i % 4 === 0 ? 0.85 : (i % 3 === 0 ? 0.62 : 0.42);
+      var spin = (i % 2 ? 1 : -1) * (120 + (i * 23) % 220);
+      var style = 'left:' + left + '%;width:' + size + 'px;height:' + size + 'px;--dur:' + dur + 's;--delay:' + delay + 's;--drift:' + drift + 'px;--op:' + op + ';--spin:' + spin + 'deg;';
+      if (i % 3 === 0) out += '<span class="home-snowflake home-snowflake--flake" style="' + style + '">' + icon('snow') + '</span>';
+      else out += '<span class="home-snowflake home-snowflake--dot" style="' + style + '"></span>';
+    }
+    return out + '</div>';
+  }
   function homeHTML() {
     var ws = workStatus();
     return '' +
       '<div class="screen screen--home">' +
         '<div class="home-bg" aria-hidden="true"></div>' +
         '<div class="home-steam" aria-hidden="true"></div>' +
+        homeSnowHTML() +
         '<div class="home-top">' +
           '<button type="button" class="glass-btn" data-nav="#/profile" aria-label="Мой профиль">' + icon('user') + '</button>' +
         '</div>' +
