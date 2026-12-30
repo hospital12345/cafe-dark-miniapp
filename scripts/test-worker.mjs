@@ -17,20 +17,9 @@ class MockKV {
   async put(key, value) { this.map.set(key, String(value)); }
 }
 
-const ORIGIN = 'https://prod-app54970587-test123.pages-ac.vk-apps.ru';
-const VK_SECRET = 'test-vk-secret-0123456789abcdef';
-const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', CASHIER_PIN: '135790', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789', VK_APP_SECRET: VK_SECRET };
-
-function makeLaunchQuery(extra = {}, secret = VK_SECRET) {
-  const p = Object.assign({
-    vk_user_id: '123456', vk_app_id: '54970587', vk_is_app_user: '1',
-    vk_are_notifications_enabled: '0', vk_language: 'ru', vk_platform: 'web', vk_ts: '1797720000'
-  }, extra);
-  const keys = Object.keys(p).filter((k) => k.startsWith('vk_')).sort();
-  const str = keys.map((k) => k + '=' + encodeURIComponent(p[k])).join('&');
-  const sign = crypto.createHmac('sha256', secret).update(str).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=$/, '');
-  return str + '&sign=' + encodeURIComponent(sign);
-}
+const ORIGIN = 'https://kostromafastfood.ru';
+const DEFAULT_WEB_ID = 'test-web-user-0001';
+const env = { CAFE_DATA: new MockKV(), ADMIN_PIN: '654321', CASHIER_PIN: '135790', SESSION_SECRET: 'test-secret-0123456789abcdef0123456789' };
 // Для старых тестов заказов кафе «открыто» всегда; расписание проверяется отдельным тестом ниже.
 const ALWAYS_OPEN = Array.from({ length: 7 }, () => ({ open: '00:00', close: '23:59' }));
 env.CAFE_DATA.map.set('state', JSON.stringify({ orders: [], surveys: [], seq: { date: '', n: 0 }, catalog: { menu: [], offers: [], workHours: ALWAYS_OPEN } }));
@@ -41,10 +30,8 @@ async function call(method, pathName, body, opts = {}) {
   if (opts.ip) headers['CF-Connecting-IP'] = opts.ip;
   if (body !== undefined) {
     headers['Content-Type'] = opts.contentType || 'application/json';
-    if (typeof body !== 'string' && body && typeof body === 'object' && (body.action === 'create' || body.action === 'survey' || body.action === 'welcome') && !body._launch && !opts.unsigned) {
-      const secret = (opts.env && opts.env.VK_APP_SECRET) || (opts.env && Object.prototype.hasOwnProperty.call(opts.env, 'VK_APP_SECRET') ? '' : VK_SECRET);
-      const extra = opts.launchUser ? { vk_user_id: String(opts.launchUser) } : {};
-      if (secret) body = Object.assign({}, body, { _launch: opts.launch || makeLaunchQuery(extra, secret) });
+    if (typeof body !== 'string' && body && typeof body === 'object' && (body.action === 'create' || body.action === 'survey' || body.action === 'welcome') && !body._webId && !opts.unsigned) {
+      body = Object.assign({}, body, { _webId: opts.webId || DEFAULT_WEB_ID });
     }
     body = typeof body === 'string' ? body : JSON.stringify(body);
   }
@@ -82,40 +69,42 @@ await test('CORS allowlist: allowed origin echoed, foreign origin blocked', asyn
   assert.equal(pre.res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
 });
 
-await test('VK launch params: unsigned or tampered orders/surveys rejected, missing secret fails closed', async () => {
+await test('VK mini app disabled: VK origins blocked; requests without site web id rejected', async () => {
+  const vkOrigin = 'https://prod-app54970587-test123.pages-ac.vk-apps.ru';
   const order = { action: 'create', order: { name: 'Иван', phone: '+79001234567', items: [{ id: 'burger-beef', qty: 1 }] } };
-  const unsigned = await call('POST', '/api', order, { ip: '10.0.0.40', unsigned: true });
-  assert.equal(unsigned.res.status, 401);
-  assert.equal(unsigned.data.error, 'vk_auth_failed');
-  const tampered = makeLaunchQuery().replace('vk_user_id=123456', 'vk_user_id=999999');
-  const bad = await call('POST', '/api', order, { ip: '10.0.0.41', launch: tampered });
-  assert.equal(bad.res.status, 401);
-  assert.equal(bad.data.error, 'vk_auth_failed');
-  const noSecret = await call('POST', '/api', order, { ip: '10.0.0.42', env: { ...env, VK_APP_SECRET: '' } });
-  assert.equal(noSecret.res.status, 503);
-  assert.equal(noSecret.data.error, 'vk_auth_not_configured');
-  const survey = { action: 'survey', survey: { q1: 'Редко', q4: 'Нет, всегда доволен(а)', q6: 'Нет, всегда доволен(а)' } };
-  const badSurvey = await call('POST', '/api', survey, { ip: '10.0.0.43', unsigned: true });
-  assert.equal(badSurvey.res.status, 401);
-  assert.equal(badSurvey.data.error, 'vk_auth_failed');
+  const blocked = await call('GET', '/api', undefined, { origin: vkOrigin });
+  assert.equal(blocked.res.status, 403);
+  assert.equal(blocked.res.headers.get('Access-Control-Allow-Origin'), null);
+  const blockedOrder = await call('POST', '/api', order, { origin: vkOrigin, ip: '10.0.0.39' });
+  assert.equal(blockedOrder.res.status, 403);
+  assert.equal(blockedOrder.data.error, 'origin_not_allowed');
+  const noWebEnv = { ...env, CAFE_DATA: new MockKV() };
+  noWebEnv.CAFE_DATA.map.set('state', JSON.stringify({ orders: [], surveys: [], seq: { date: '', n: 0 }, catalog: { menu: [], offers: [], workHours: ALWAYS_OPEN } }));
+  const noWebId = await call('POST', '/api', order, { ip: '10.0.0.40', unsigned: true, env: noWebEnv });
+  assert.equal(noWebId.res.status, 200, JSON.stringify(noWebId.data));
+  assert.equal(noWebId.data.order.welcomeDiscount, 0);
+  const noWebWelcome = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.41', unsigned: true, env: noWebEnv });
+  assert.equal(noWebWelcome.res.status, 400);
+  assert.equal(noWebWelcome.data.error, 'web_id_required');
 });
 
-await test('website: guest orders and surveys allowed from kostromafastfood.ru without VK launch', async () => {
+await test('website: guest orders and surveys allowed from kostromafastfood.ru', async () => {
   const siteOrigin = 'https://kostromafastfood.ru';
   const webEnv = { ...env, CAFE_DATA: new MockKV() };
   webEnv.CAFE_DATA.map.set('state', JSON.stringify({ orders: [], surveys: [], seq: { date: '', n: 0 }, catalog: { menu: [], offers: [], workHours: ALWAYS_OPEN } }));
   const order = { action: 'create', order: { name: 'Гость сайта', phone: '+79005554433', items: [{ id: 'latte', qty: 1 }] } };
-  const res = await call('POST', '/api', order, { origin: siteOrigin, unsigned: true, ip: '10.0.0.44', env: webEnv });
+  const res = await call('POST', '/api', order, { origin: siteOrigin, webId: 'site-guest-0001', ip: '10.0.0.44', env: webEnv });
   assert.equal(res.res.status, 200, JSON.stringify(res.data));
   assert.equal(res.res.headers.get('Access-Control-Allow-Origin'), siteOrigin);
   assert.equal(res.data.order.source, 'web');
   assert.equal(res.data.order.vkUserId, '');
-  assert.equal(res.data.order.welcomeDiscount, 0);
+  assert.equal(res.data.order.webId, 'site-guest-0001');
+  assert.equal(res.data.order.welcomeDiscount, 100);
   const survey = { action: 'survey', survey: { q1: 'Редко', q4: 'Нет, всегда доволен(а)', q6: 'Нет, всегда доволен(а)' } };
-  const sres = await call('POST', '/api', survey, { origin: 'https://www.kostromafastfood.ru', unsigned: true, ip: '10.0.0.45', env: webEnv });
+  const sres = await call('POST', '/api', survey, { origin: 'https://www.kostromafastfood.ru', ip: '10.0.0.45', env: webEnv });
   assert.equal(sres.res.status, 200, JSON.stringify(sres.data));
   assert.equal(sres.data.survey.source, 'web');
-  const bad = await call('POST', '/api', order, { origin: 'https://evil.example', unsigned: true, ip: '10.0.0.46', env: webEnv });
+  const bad = await call('POST', '/api', order, { origin: 'https://evil.example', ip: '10.0.0.46', env: webEnv });
   assert.equal(bad.res.status, 403);
 });
 
@@ -654,7 +643,7 @@ await test('work hours: order anytime, pickup only during working hours; slots v
   await call('POST', '/api', { action: 'admin-save-content', menu, offers: [], workHours: openHours }, auth);
 });
 
-await test('welcome discount: 100 ₽ only on first non-canceled order of VK user; status endpoint', async () => {
+await test('welcome discount: 100 ₽ only on first non-canceled order of site visitor; status endpoint', async () => {
   const auth = { ip: globalThis.adminIp, headers: { Authorization: 'Bearer ' + globalThis.adminToken } };
   const menu = [
     { id: 'latte', name: 'Латте', desc: 'Латте', cat: 'coffee', price: 169, img: 'latte', hidden: false, options: [] },
@@ -665,38 +654,39 @@ await test('welcome discount: 100 ₽ only on first non-canceled order of VK use
   const saved = await call('POST', '/api', { action: 'admin-save-content', menu, offers: [] }, auth);
   assert.equal(saved.res.status, 200, JSON.stringify(saved.data));
 
-  // свежий пользователь: скидка доступна
-  const w1 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.50', launchUser: '700001' });
+  // свежий посетитель сайта: скидка доступна
+  const w1 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.50', webId: 'web-user-700001' });
   assert.equal(w1.res.status, 200, JSON.stringify(w1.data));
   assert.deepEqual(w1.data.welcome, { amount: 100, eligible: true });
   const unsignedWelcome = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.51', unsigned: true });
-  assert.equal(unsignedWelcome.res.status, 401);
+  assert.equal(unsignedWelcome.res.status, 400);
+  assert.equal(unsignedWelcome.data.error, 'web_id_required');
 
   // первый заказ: −100 ₽
   const o1 = await call('POST', '/api', {
     action: 'create', order: { name: 'Первый', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'latte', qty: 1 }, { id: 'donut', qty: 1 }] }
-  }, { ip: '10.0.0.52', launchUser: '700001' });
+  }, { ip: '10.0.0.52', webId: 'web-user-700001' });
   assert.equal(o1.res.status, 200, JSON.stringify(o1.data));
   assert.equal(o1.data.order.subtotal, 289);
   assert.equal(o1.data.order.welcomeDiscount, 100);
   assert.equal(o1.data.order.total, 189);
 
   // скидка использована
-  const w2 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.53', launchUser: '700001' });
+  const w2 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.53', webId: 'web-user-700001' });
   assert.deepEqual(w2.data.welcome, { amount: 100, eligible: false });
   const o2 = await call('POST', '/api', {
     action: 'create', order: { name: 'Первый', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
-  }, { ip: '10.0.0.54', launchUser: '700001' });
+  }, { ip: '10.0.0.54', webId: 'web-user-700001' });
   assert.equal(o2.res.status, 200, JSON.stringify(o2.data));
   assert.equal(o2.data.order.welcomeDiscount, 0);
   assert.equal(o2.data.order.total, 120);
 
-  // другой пользователь: скидка складывается с акцией 3=2 и не уводит итог в минус
+  // другой посетитель: скидка складывается с акцией 3=2 и не уводит итог в минус
   const o3 = await call('POST', '/api', {
     action: 'create', order: { name: 'Второй', phone: '+79001234567', pickup: { mode: 'asap' }, items: [
       { id: 'burger-beef', qty: 2 }, { id: 'chickenburger', qty: 1 }, { id: 'donut', qty: 1 }
     ] }
-  }, { ip: '10.0.0.55', launchUser: '700002' });
+  }, { ip: '10.0.0.55', webId: 'web-user-700002' });
   assert.equal(o3.res.status, 200, JSON.stringify(o3.data));
   assert.equal(o3.data.order.subtotal, 920);
   assert.equal(o3.data.order.discount, 100);
@@ -706,22 +696,22 @@ await test('welcome discount: 100 ₽ only on first non-canceled order of VK use
   // отменённый первый заказ не сжигает скидку
   const o4 = await call('POST', '/api', {
     action: 'create', order: { name: 'Третий', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
-  }, { ip: '10.0.0.56', launchUser: '700003' });
+  }, { ip: '10.0.0.56', webId: 'web-user-700003' });
   assert.equal(o4.data.order.total, 20);
   const cancel = await call('POST', '/api', { action: 'status', id: o4.data.order.id, status: 'canceled' }, auth);
   assert.equal(cancel.res.status, 200, JSON.stringify(cancel.data));
-  const w3 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.57', launchUser: '700003' });
+  const w3 = await call('POST', '/api', { action: 'welcome' }, { ip: '10.0.0.57', webId: 'web-user-700003' });
   assert.deepEqual(w3.data.welcome, { amount: 100, eligible: true });
   const o5 = await call('POST', '/api', {
     action: 'create', order: { name: 'Третий', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
-  }, { ip: '10.0.0.58', launchUser: '700003' });
+  }, { ip: '10.0.0.58', webId: 'web-user-700003' });
   assert.equal(o5.data.order.welcomeDiscount, 100);
   assert.equal(o5.data.order.total, 20);
 
   // скидка не больше суммы заказа
   const o6 = await call('POST', '/api', {
     action: 'create', order: { name: 'Четвёртый', phone: '+79001234567', pickup: { mode: 'asap' }, items: [{ id: 'donut', qty: 1 }] }
-  }, { ip: '10.0.0.59', launchUser: '700004' });
+  }, { ip: '10.0.0.59', webId: 'web-user-700004' });
   assert.equal(o6.data.order.welcomeDiscount, 100);
   assert.equal(o6.data.order.total, 20);
 });

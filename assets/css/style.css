@@ -1,5 +1,5 @@
 /* ============================================================
-   Кофе и десерты — VK Mini App
+   Кофе и десерты — сайт кофейни
    Тёмная «кофейная» палитра, антиква в заголовках, кремовые CTA
    ============================================================ */
 
@@ -3670,4 +3670,141 @@ html.legal-locked, html.legal-locked body { overflow: hidden !important; }
   .site-nav a { padding: 0 11px; font-size: 14px; }
   .site-brand-text small { display: none; }
   .site-brand-text b { font-size: 21px; }
+}
+
+/* ============================================================
+   Админ-панель на ПК (от 960px)
+   ============================================================ */
+@media (min-width: 960px) {
+  html.is-admin-route .app {
+    max-width: none;
+    margin: 0;
+    box-shadow: none;
+    background:
+      radial-gradient(1000px 620px at 12% -10%, rgba(72, 82, 62, 0.24) 0%, transparent 62%),
+      radial-gradient(900px 600px at 100% 108%, rgba(65, 92, 108, 0.18) 0%, transparent 58%),
+      linear-gradient(180deg, #17130f 0%, #110f0b 52%, #0c0a08 100%);
+  }
+  html.is-admin-route .screen--admin,
+  html.is-admin-route .screen--responses {
+    width: 100%;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 0 32px 110px;
+  }
+  html.is-admin-route .screen--admin-stats,
+  html.is-admin-route .screen--admin-manage { max-width: 1240px; }
+  html.is-admin-route .topbar { padding-top: 30px; padding-bottom: 12px; }
+  html.is-admin-route .topbar-title { font-size: clamp(36px, 3.6vw, 48px); }
+  html.is-admin-route .decor::before { opacity: 0.3; }
+
+  /* Вход сотрудников */
+  html.is-admin-route .admin-login {
+    max-width: 460px;
+    margin: 5vh auto 0;
+    padding: 38px 34px 34px;
+    gap: 12px;
+    border-radius: 28px;
+    background: var(--card-bg);
+    border: 1px solid rgba(242, 226, 202, 0.13);
+    box-shadow: var(--shadow-deep), inset 0 1px 0 rgba(255, 243, 224, 0.1);
+  }
+  html.is-admin-route .admin-login-title { font-size: 34px; }
+  html.is-admin-route .admin-login-text { max-width: 36ch; font-size: 15px; }
+  html.is-admin-route .admin-login-form .btn { height: 54px; }
+
+  /* Панель заказов */
+  html.is-admin-route .admin-body { padding: 8px 0 0; gap: 16px; }
+  html.is-admin-route .admin-tools {
+    display: grid;
+    grid-template-columns: auto minmax(260px, 360px) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px 16px;
+  }
+  html.is-admin-route .admin-tools .admin-tabs { display: flex; gap: 8px; }
+  html.is-admin-route .admin-tools .admin-tab {
+    flex: none;
+    height: 42px;
+    padding: 0 18px;
+    border-radius: 999px;
+    font-size: 14px;
+  }
+  html.is-admin-route .admin-tools .admin-search { margin: 0; width: 100%; height: 44px; }
+  html.is-admin-route .admin-tools .admin-summary { justify-content: flex-end; gap: 8px; }
+  html.is-admin-route .admin-summary span { height: 36px; line-height: 34px; padding: 0 14px; font-size: 13px; }
+  html.is-admin-route .admin-feed {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 18px;
+    align-items: start;
+    padding: 4px 0 0;
+  }
+  html.is-admin-route .admin-feed .admin-day { grid-column: 1 / -1; justify-content: flex-start; margin: 8px 0 0; }
+  html.is-admin-route .admin-feed .admin-empty { grid-column: 1 / -1; padding-top: 80px; }
+  html.is-admin-route .admin-msg { height: 100%; }
+  html.is-admin-route .admin-msg-head { padding: 0 6px; }
+  html.is-admin-route .admin-msg-time { font-size: 12px; }
+  html.is-admin-route .admin-bubble { margin-left: 0; padding: 16px 18px; border-radius: 22px; gap: 10px; }
+  html.is-admin-route .admin-code { font-size: 32px; }
+  html.is-admin-route .admin-meta { font-size: 13px; gap: 6px 14px; }
+  html.is-admin-route .admin-items { gap: 7px; padding-top: 11px; }
+  html.is-admin-route .admin-item { font-size: 14.5px; }
+  html.is-admin-route .admin-total b { font-size: 22px; }
+  html.is-admin-route .admin-actions { margin-left: 0; gap: 8px; }
+  html.is-admin-route .admin-act { min-height: 42px; padding: 0 17px; font-size: 14px; }
+  html.is-admin-route .admin-act--more { width: 44px; padding: 0; }
+  html.is-admin-route .admin-keyboard {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    width: auto;
+    max-width: calc(100vw - 48px);
+    z-index: 45;
+    padding: 8px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(244, 229, 206, 0.16);
+    gap: 8px;
+    background: linear-gradient(180deg, rgba(36, 31, 25, 0.96) 0%, rgba(16, 13, 10, 0.98) 100%);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 243, 224, 0.1);
+  }
+  html.is-admin-route .admin-keys-row { overflow: visible; gap: 8px; }
+  html.is-admin-route .admin-key { height: 38px; padding: 0 16px; border-radius: 999px; font-size: 13.5px; }
+  html.is-admin-route .admin-key--sound,
+  html.is-admin-route .admin-key--refresh { width: 38px; height: 38px; padding: 0; }
+
+  /* Статистика и управление */
+  html.is-admin-route .responses-body { padding: 8px 0 0; gap: 16px; }
+  html.is-admin-route .responses-body .admin-tabs { width: 100%; max-width: 560px; gap: 8px; }
+  html.is-admin-route .responses-body .admin-tab { height: 44px; padding: 0 16px; font-size: 14.5px; border-radius: 14px; }
+  html.is-admin-route .screen--admin-stats .responses-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 18px;
+    align-items: start;
+  }
+  html.is-admin-route .screen--admin-stats .responses-body > .admin-tabs,
+  html.is-admin-route .screen--admin-stats .responses-body > .orders-hint,
+  html.is-admin-route .screen--admin-stats .responses-body > .stats-grid,
+  html.is-admin-route .screen--admin-stats .responses-body > .stats-note,
+  html.is-admin-route .screen--admin-stats .responses-body > .admin-empty { grid-column: 1 / -1; }
+  html.is-admin-route .stats-grid { gap: 12px; }
+  html.is-admin-route .stat-tile { padding: 20px 18px 18px; border-radius: 22px; }
+  html.is-admin-route .stat-tile-val { font-size: 32px; }
+  html.is-admin-route .stat-tile-label { font-size: 13px; }
+  html.is-admin-route .stat-card { padding: 20px 20px 18px; border-radius: 24px; gap: 14px; }
+  html.is-admin-route .stat-title { font-size: 16px; }
+  html.is-admin-route .stat-row-head { font-size: 13.5px; }
+  html.is-admin-route .stat-name-row { grid-template-columns: minmax(0, 1fr) 120px 28px; font-size: 14px; }
+  html.is-admin-route .manage-title { font-size: 30px; }
+  html.is-admin-route .manage-add { height: 42px; padding: 0 18px; font-size: 13.5px; }
+  html.is-admin-route .manage-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  html.is-admin-route .manage-card { padding: 11px 12px; border-radius: 20px; }
+  html.is-admin-route .manage-thumb { width: 58px; height: 58px; }
+  html.is-admin-route .manage-name { font-size: 15px; }
+  html.is-admin-route .manage-meta { font-size: 13px; }
+  html.is-admin-route .manage-search { max-width: 460px; }
+  html.is-admin-route .hours-form { max-width: 760px; }
+  html.is-admin-route .hours-edit-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  html.is-admin-route .hours-edit-row { padding: 11px 14px; }
 }

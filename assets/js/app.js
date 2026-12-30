@@ -1,5 +1,5 @@
-/* Кофе и десерты — VK Mini App
-   Ванильный JS без сборки: hash-роутинг, корзина, заказы, шторки, VK Bridge. */
+/* Кофе и десерты — сайт кофейни (kostromafastfood.ru)
+   Ванильный JS без сборки: hash-роутинг, корзина, заказы, шторки, админ-панель. */
 (function () {
   'use strict';
 
@@ -94,15 +94,30 @@
     catalog: 'cafe_dark_catalog_v1',
     apiUrl: 'cafe_dark_api_url_v2',
     legal: 'cafe_legal_accept_v1',
-    welcome: 'cafe_welcome_used_v1'
+    welcome: 'cafe_welcome_used_v1',
+    webId: 'cafe_web_id_v1'
   };
   var LEGAL_VERSION = '2026-12-30';
   function readLaunchQueryFromLocation() {
-    try {
-      var s = window.location.search ? window.location.search.replace(/^\?/, '') : '';
-      if (s && /(?:^|&)vk_user_id=/.test(s) && /(?:^|&)sign=/.test(s)) return s;
-    } catch (e) {}
+    // Работаем только как самостоятельный сайт: параметры запуска VK Mini App не используем.
     return '';
+  }
+  function ensureWebId() {
+    var id = '';
+    try { id = localStorage.getItem(LS.webId) || ''; } catch (e) {}
+    if (!/^[a-z0-9_-]{12,64}$/i.test(id)) {
+      var rnd = '';
+      try {
+        var arr = new Uint8Array(12);
+        window.crypto.getRandomValues(arr);
+        for (var i = 0; i < arr.length; i++) rnd += ('0' + arr[i].toString(16)).slice(-2);
+      } catch (e2) {
+        rnd = Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      }
+      id = 'w' + rnd.replace(/[^a-z0-9]/gi, '').slice(0, 40);
+      try { localStorage.setItem(LS.webId, id); } catch (e3) {}
+    }
+    return id;
   }
 
   var moneyFmt = new Intl.NumberFormat('ru-RU', {
@@ -223,6 +238,7 @@
     workHours: sanitizeWorkHours(CFG.workHours, FALLBACK_WORK_HOURS),
     welcome: { eligible: false, amount: 100, loaded: false, checkedAt: 0 },
     launchQuery: readLaunchQueryFromLocation(),
+    webId: ensureWebId(),
     inVK: false,
     route: { name: 'home', params: {} },
     searchOpen: false,
@@ -389,8 +405,8 @@
     if (code === 'bad_items' || code === 'bad_order') return 'Не удалось проверить состав заказа. Обновите корзину и попробуйте снова.';
     if (code === 'closed') return 'Сейчас кафе закрыто. Заказ можно оформить только в рабочее время: ' + scheduleSummaryText() + '.';
     if (code === 'bad_pickup') return 'Выбранное время самовывоза недоступно. Выберите время в рабочие часы кофейни.';
-    if (code === 'vk_auth_failed') return 'Не удалось подтвердить вход ВКонтакте. Откройте приложение по ссылке vk.com/app54970587 и попробуйте снова.';
-    if (code === 'vk_auth_not_configured') return 'Сервер авторизации ВКонтакте ещё не настроен. Попробуйте позже.';
+    if (code === 'web_id_required') return 'Не удалось подтвердить запрос. Обновите страницу и попробуйте снова.';
+    if (code === 'origin_not_allowed') return 'Запрос отклонён. Откройте сайт kostromafastfood.ru и попробуйте снова.';
     if (code === 'network_error' || !err || err.name === 'TypeError' || !err.status) return 'Нет связи с сервером. Проверьте интернет или откройте ссылку в Safari/Chrome.';
     return fallback || 'Не удалось отправить данные. Попробуйте ещё раз.';
   }
@@ -760,9 +776,9 @@
     if (!payload || typeof payload !== 'object') return JSON.stringify(payload);
     var out = Object.assign({}, payload);
     if (!opts.noAuth && state.adminToken) out._auth = state.adminToken;
-    // Параметры запуска ВКонтакте нужны серверу для проверки подписи (п. 1.2.2 правил VK Mini Apps).
-    if (state.launchQuery && (out.action === 'create' || out.action === 'survey' || out.action === 'welcome')) {
-      out._launch = state.launchQuery;
+    // Идентификатор браузера для сайта: по нему сервер считает скидку 100 ₽ на первый заказ.
+    if (state.webId && (out.action === 'create' || out.action === 'survey' || out.action === 'welcome')) {
+      out._webId = state.webId;
     }
     if (out === payload) return JSON.stringify(payload);
     return JSON.stringify(out);
@@ -1463,7 +1479,7 @@
     return isFinite(a) && a > 0 ? Math.min(100, a) : 100;
   }
   function loadWelcomeStatus() {
-    if (!apiConfigured() || !state.launchQuery) return;
+    if (!apiConfigured() || !state.webId) return;
     if (state.welcome && state.welcome.loaded && Date.now() - (state.welcome.checkedAt || 0) < 15000) return;
     apiRequest({ action: 'welcome' }).then(function (data) {
       var w = data && data.welcome;
@@ -2593,7 +2609,7 @@
       var text = q
         ? 'По запросу «' + esc(q) + '» заказов нет. Попробуйте номер без буквы или имя гостя.'
         : (!apiConfigured() && !state.orders.length
-          ? 'Локальный режим: заказы видны только в этом браузере. Заказ, оформленный в VK-приложении, появится здесь после подключения общего API (ordersApiUrl).'
+          ? 'Локальный режим: заказы видны только в этом браузере. Заказ, оформленный на сайте, появится здесь после подключения общего API (ordersApiUrl).'
           : (state.adminFilter === 'all' ? 'Как только гость оформит заказ, он появится здесь.' : 'В этом разделе пока пусто. Новые заказы появятся здесь сразу.'));
       return '<div class="admin-empty">' +
         '<div class="empty-icon">' + icon('chat') + '</div>' +
@@ -2818,7 +2834,7 @@
         '<p class="stats-note">Пожеланий оставить: ' + s.suggestions + ' из ' + s.total + '. Статистика обновляется при открытии раздела и по кнопке обновления.</p>';
     }
     return '' +
-      '<div class="screen screen--responses decor">' +
+      '<div class="screen screen--responses screen--admin-stats decor">' +
         topbar({ title: 'Статистика', left: true, fallback: '#/admin', right: right }) +
         '<div class="responses-body">' +
           adminTabsHTML('stats') +
@@ -2971,7 +2987,7 @@
       body = manageHoursHTML();
     }
     return '' +
-      '<div class="screen screen--responses decor">' +
+      '<div class="screen screen--responses screen--admin-manage decor">' +
         topbar({ title: 'Управление', left: true, fallback: '#/admin', right: right }) +
         '<div class="responses-body">' +
           adminTabsHTML('manage') +
@@ -4427,7 +4443,7 @@
   function openAboutAppSheet() {
     openSheet(
       sheetHeader('О приложении', '') +
-      '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — сайт и мини-приложение кофейни в Костроме. Собирайте заказ в меню и забирайте кофе без очереди.</p>' +
+      '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — сайт кофейни в Костроме. Собирайте заказ в меню и забирайте кофе без очереди.</p>' +
       '<div class="kv-list">' +
         '<div class="kv-row"><span>Город</span><span>' + esc(CFG.city) + '</span></div>' +
         '<div class="kv-row"><span>Адрес</span><span>' + esc(CFG.address) + '</span></div>' +
