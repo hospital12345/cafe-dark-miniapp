@@ -100,6 +100,25 @@ await test('VK launch params: unsigned or tampered orders/surveys rejected, miss
   assert.equal(badSurvey.data.error, 'vk_auth_failed');
 });
 
+await test('website: guest orders and surveys allowed from kostromafastfood.ru without VK launch', async () => {
+  const siteOrigin = 'https://kostromafastfood.ru';
+  const webEnv = { ...env, CAFE_DATA: new MockKV() };
+  webEnv.CAFE_DATA.map.set('state', JSON.stringify({ orders: [], surveys: [], seq: { date: '', n: 0 }, catalog: { menu: [], offers: [], workHours: ALWAYS_OPEN } }));
+  const order = { action: 'create', order: { name: 'Гость сайта', phone: '+79005554433', items: [{ id: 'latte', qty: 1 }] } };
+  const res = await call('POST', '/api', order, { origin: siteOrigin, unsigned: true, ip: '10.0.0.44', env: webEnv });
+  assert.equal(res.res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.res.headers.get('Access-Control-Allow-Origin'), siteOrigin);
+  assert.equal(res.data.order.source, 'web');
+  assert.equal(res.data.order.vkUserId, '');
+  assert.equal(res.data.order.welcomeDiscount, 0);
+  const survey = { action: 'survey', survey: { q1: 'Редко', q4: 'Нет, всегда доволен(а)', q6: 'Нет, всегда доволен(а)' } };
+  const sres = await call('POST', '/api', survey, { origin: 'https://www.kostromafastfood.ru', unsigned: true, ip: '10.0.0.45', env: webEnv });
+  assert.equal(sres.res.status, 200, JSON.stringify(sres.data));
+  assert.equal(sres.data.survey.source, 'web');
+  const bad = await call('POST', '/api', order, { origin: 'https://evil.example', unsigned: true, ip: '10.0.0.46', env: webEnv });
+  assert.equal(bad.res.status, 403);
+});
+
 let createdOrder = null;
 await test('create: validates required name/phone and server-side prices/status', async () => {
   const ip = '10.0.0.1';
@@ -475,7 +494,7 @@ await test('vk notifications: new order sends community message to configured st
   assert.ok(msg.includes('Новый заказ'));
   assert.ok(msg.includes('Бургер с мраморной говядиной'));
   assert.ok(msg.includes('"type":"open_link"'));
-  assert.ok(msg.includes('https://hospital12345.github.io/cafe-dark-miniapp/admin/'));
+  assert.ok(msg.includes('https://kostromafastfood.ru/admin/'));
   assert.ok(msg.includes('Открыть панель'));
   // ссылки в тексте сообщения быть не должно — только кнопка
   assert.ok(!msg.includes('Открыть панель:'));

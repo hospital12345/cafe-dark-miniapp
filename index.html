@@ -6,8 +6,16 @@
   <meta name="theme-color" content="#14110d">
   <meta name="color-scheme" content="dark">
   <meta name="format-detection" content="telephone=no">
-  <meta name="description" content="Кофе и десерты — уютная кофейня рядом с вами. Меню, заказ, отзывы и обратная связь в мини-приложении ВКонтакте.">
+  <meta name="description" content="Кофе и десерты — уютная кофейня в Костроме, ул. Малышковская, 4. Меню, онлайн-заказ с самовывозом, акции и десерты.">
   <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="canonical" href="https://kostromafastfood.ru/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Кофе и десерты">
+  <meta property="og:title" content="Кофе и десерты — кофейня в Костроме">
+  <meta property="og:description" content="Меню, онлайн-заказ с самовывозом и десерты. Кострома, ул. Малышковская, 4.">
+  <meta property="og:url" content="https://kostromafastfood.ru/">
+  <meta property="og:image" content="https://kostromafastfood.ru/assets/img/hero.webp">
+  <meta name="twitter:card" content="summary_large_image">
   <!-- CSP: скрипты и стили только свои (инлайн-стили нужны для анимаций),
        сеть — свой API на workers.dev (если домен другой — добавьте его в connect-src),
        фреймы — только Яндекс Карты. -->
@@ -44,6 +52,29 @@
   </div>
   <div id="app" class="app">
     <a class="skip-link" href="#view">К содержимому</a>
+    <header id="site-header" class="site-header" aria-label="Навигация по сайту">
+      <div class="site-header-inner">
+        <a class="site-brand" href="#/home" aria-label="Кофе и десерты — на главную">
+          <img src="assets/img/logo.webp" width="46" height="46" alt="">
+          <span class="site-brand-text"><b>Кофе и десерты</b><small>Кострома · кофейня</small></span>
+        </a>
+        <nav class="site-nav" aria-label="Основная навигация">
+          <a href="#/menu" data-header-nav="menu">Меню</a>
+          <a href="#/about" data-header-nav="about">О нас</a>
+          <a href="#/contacts" data-header-nav="contacts">Контакты</a>
+          <a href="#/orders" data-header-nav="orders">Мои заказы</a>
+          <a href="#/profile" data-header-nav="profile">Профиль</a>
+        </nav>
+        <div class="site-header-actions">
+          <a class="site-phone" href="tel:+79206437711">+7 (920) 643-77-11</a>
+          <a class="site-cart-btn" href="#/cart" data-header-nav="cart" aria-label="Корзина">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 8.2h13l-1 11.3h-11L5.5 8.2Z"/><path d="M9 8.2V7a3 3 0 0 1 6 0v1.2"/></svg>
+            <span class="site-cart-label">Корзина</span>
+            <span id="site-cart-count" class="site-cart-count" hidden></span>
+          </a>
+        </div>
+      </div>
+    </header>
     <main id="view" class="view" tabindex="-1"></main>
     <nav id="tabbar" class="tabbar" aria-label="Основная навигация" hidden></nav>
     <div id="sheet-root"></div>
@@ -68,6 +99,7 @@
     </div>
   </div>
 
+  <noscript><div style="padding:24px;text-align:center;color:#f5eee2;background:#14110d">Для работы сайта и оформления заказа включите JavaScript в браузере.</div></noscript>
   <script src="assets/js/vk-bridge.min.js"></script>
   <script src="assets/js/config.js"></script>
   <script src="assets/js/data.js"></script>

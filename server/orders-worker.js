@@ -136,12 +136,17 @@ function cleanInt(value, min, max, fallback) {
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.trunc(n)));
 }
+function isSiteOrigin(origin) {
+  return origin === 'https://kostromafastfood.ru' ||
+    origin === 'https://www.kostromafastfood.ru' ||
+    origin === 'https://hospital12345.github.io' ||
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || '');
+}
 function isAllowedOrigin(origin, env) {
   if (!origin) return false;
   if (/^https:\/\/prod-app54970587-[a-z0-9]+\.pages-ac\.vk-apps\.ru$/.test(origin)) return true;
   if (/^https:\/\/stage-app54970587-[a-z0-9]+\.pages\.vk-apps\.ru$/.test(origin)) return true;
-  if (origin === 'https://hospital12345.github.io') return true;
-  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return true;
+  if (isSiteOrigin(origin)) return true;
   const extra = String(env.ALLOWED_ORIGINS || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
   return extra.indexOf(origin) >= 0;
 }
@@ -559,7 +564,7 @@ function vkPeerIds(env) {
     .filter(function (s) { return /^\d{1,20}$/.test(s); }).slice(0, 20);
 }
 function vkOrderText(order) {
-  const lines = ['🔔 Новый заказ ' + order.code + ' · ' + order.total + ' ₽'];
+  const lines = ['🔔 Новый заказ ' + order.code + ' · ' + order.total + ' ₽' + (order.source === 'web' ? ' · сайт' : '')];
   (order.items || []).forEach(function (it) {
     lines.push('• ' + it.name + (it.opts ? ' (' + it.opts + ')' : '') + ' ×' + it.qty);
   });
@@ -581,7 +586,7 @@ async function sendVkMessage(env, peerId, text) {
   body.set('keyboard', JSON.stringify({
     inline: true,
     buttons: [[{
-      action: { type: 'open_link', link: 'https://hospital12345.github.io/cafe-dark-miniapp/admin/', label: 'Открыть панель' }
+      action: { type: 'open_link', link: 'https://kostromafastfood.ru/admin/', label: 'Открыть панель' }
     }]]
   }));
   let controller = null, timer = null;
@@ -652,6 +657,19 @@ function welcomeEligible(state, vkUserId) {
     return o && String(o.vkUserId || '') === String(vkUserId) && o.status !== 'canceled';
   });
 }
+/* Покупатель: в мини-приложении ВКонтакте — по подписанным launch-параметрам,
+   на сайте — гость с разрешённого Origin (kostromafastfood.ru / GitHub Pages / localhost). */
+async function authenticateCustomer(body, env, origin) {
+  const rawLaunch = body && typeof body._launch === 'string' ? body._launch : '';
+  if (rawLaunch) {
+    const vkAuth = await verifyVkLaunch(rawLaunch, env);
+    if (!vkAuth.ok) return vkAuth;
+    return { ok: true, vkUserId: vkAuth.userId, source: 'vk' };
+  }
+  if (isSiteOrigin(origin)) return { ok: true, vkUserId: '', source: 'web' };
+  if (!String((env && env.VK_APP_SECRET) || '')) return { ok: false, code: 'vk_auth_not_configured' };
+  return { ok: false, code: 'vk_auth_failed' };
+}
 
 /* ---------- обработчики ---------- */
 async function handlePost(body, request, env, origin, nowMs) {
@@ -674,8 +692,8 @@ async function handlePost(body, request, env, origin, nowMs) {
   }
 
   if (action === 'create') {
-    const vkAuth = await verifyVkLaunch(body._launch, env);
-    if (!vkAuth.ok) return fail(vkAuth.code, vkAuth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
+    const auth = await authenticateCustomer(body, env, origin);
+    if (!auth.ok) return fail(auth.code, auth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
     const rl = await rateLimit(env, 'create', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const src = body.order && typeof body.order === 'object' ? body.order : null;
@@ -707,7 +725,7 @@ async function handlePost(body, request, env, origin, nowMs) {
     const chickenPrice = chicken && chicken.price ? chicken.price : 100;
     const freeBurgers = Math.min(Math.floor(burgerCount / 3), chickenCount);
     const discount = freeBurgers * chickenPrice;
-    const welcomeDiscount = welcomeEligible(state, vkAuth.userId) ? Math.min(WELCOME_DISCOUNT, Math.max(0, subtotal - discount)) : 0;
+    const welcomeDiscount = auth.source === 'vk' && welcomeEligible(state, auth.vkUserId) ? Math.min(WELCOME_DISCOUNT, Math.max(0, subtotal - discount)) : 0;
     const total = Math.max(0, subtotal - discount - welcomeDiscount);
     const pickup = pickupInfo(src.pickup, nowMs, schedule);
     if (!pickup) return fail('bad_pickup', 400, origin, env);
@@ -721,7 +739,8 @@ async function handlePost(body, request, env, origin, nowMs) {
       code: orderCodeFor(seq, nowMs),
       createdAt: nowMs,
       updatedAt: nowMs,
-      vkUserId: vkAuth.userId,
+      source: auth.source,
+      vkUserId: auth.vkUserId,
       name: name,
       phone: phone,
       items: items,
@@ -765,8 +784,8 @@ async function handlePost(body, request, env, origin, nowMs) {
   }
 
   if (action === 'survey') {
-    const vkAuth = await verifyVkLaunch(body._launch, env);
-    if (!vkAuth.ok) return fail(vkAuth.code, vkAuth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
+    const auth = await authenticateCustomer(body, env, origin);
+    if (!auth.ok) return fail(auth.code, auth.code === 'vk_auth_not_configured' ? 503 : 401, origin, env);
     const rl = await rateLimit(env, 'survey', request);
     if (!rl.ok) return fail('rate_limited', 429, origin, env, { retryAfter: rl.retryAfter });
     const src = body.survey && typeof body.survey === 'object' ? body.survey : null;
@@ -775,7 +794,8 @@ async function handlePost(body, request, env, origin, nowMs) {
     const survey = {
       id: 's' + nowMs.toString(36) + toHex(crypto.getRandomValues(new Uint8Array(4))),
       createdAt: nowMs,
-      vkUserId: vkAuth.userId,
+      source: auth.source,
+      vkUserId: auth.vkUserId,
       q1: cleanStr(src.q1, 80),
       q2: cleanStr(src.q2, 200),
       q3: cleanStr(src.q3, 200),

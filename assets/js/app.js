@@ -96,7 +96,7 @@
     legal: 'cafe_legal_accept_v1',
     welcome: 'cafe_welcome_used_v1'
   };
-  var LEGAL_VERSION = '2026-12-20';
+  var LEGAL_VERSION = '2026-12-30';
   function readLaunchQueryFromLocation() {
     try {
       var s = window.location.search ? window.location.search.replace(/^\?/, '') : '';
@@ -1925,6 +1925,7 @@
   }
 
   function homeHTML() {
+    var ws = workStatus();
     return '' +
       '<div class="screen screen--home">' +
         '<div class="home-bg" aria-hidden="true"></div>' +
@@ -1939,6 +1940,19 @@
           welcomeBannerHTML() +
         '</div>' +
         '<a class="btn btn-cream btn-arrow home-cta" href="#/menu">Перейти в меню ' + icon('arrow') + '</a>' +
+        '<div class="home-extra">' +
+          '<div class="home-facts">' +
+            '<div class="home-fact"><span>Самовывоз</span><b>' + esc(CFG.city + ', ' + CFG.address) + '</b></div>' +
+            '<div class="home-fact"><span>Режим работы</span><b>' + esc(ws.text) + '</b></div>' +
+            '<div class="home-fact"><span>Заказ онлайн</span><b>Без очереди · оплата при получении</b></div>' +
+          '</div>' +
+          '<div class="home-extra-links">' +
+            '<a href="#/contacts">Как добраться</a>' +
+            '<a href="' + esc(CFG.vk) + '" target="_blank" rel="noopener noreferrer">Мы во ВКонтакте</a>' +
+            '<a href="legal/terms.html" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>' +
+            '<a href="legal/privacy.html" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>' +
+          '</div>' +
+        '</div>' +
       '</div>';
   }
 
@@ -3648,6 +3662,7 @@
 
   function profileHTML() {
     var name = state.user ? state.user.first_name : '';
+    var isVk = !!state.launchQuery || state.inVK;
     return '' +
       '<div class="screen screen--profile decor">' +
         '<button type="button" class="icon-btn glass-btn back-float" data-back data-fallback="#/home" aria-label="Назад">' + icon('back') + '</button>' +
@@ -3658,12 +3673,13 @@
         '<div class="profile-menu" role="group" aria-label="Разделы профиля">' +
           '<button type="button" class="profile-item" style="--i:0" data-action="sheet-profile">' + icon('user') + 'Мой профиль</button>' +
           '<a class="profile-item" style="--i:1" href="#/orders">' + icon('bag') + 'Мои заказы</a>' +
-          '<button type="button" class="profile-item" style="--i:2" data-action="sheet-notify">' + icon('bell') + 'Уведомления</button>' +
-          '<button type="button" class="profile-item" style="--i:3" data-action="sheet-about">' + icon('info') + 'О приложении</button>' +
+          (isVk ? '<button type="button" class="profile-item" style="--i:2" data-action="sheet-notify">' + icon('bell') + 'Уведомления</button>' : '') +
+          '<a class="profile-item" style="--i:3" href="#/contacts">' + icon('pin') + 'Контакты</a>' +
+          '<button type="button" class="profile-item" style="--i:4" data-action="sheet-about">' + icon('info') + 'О приложении</button>' +
         '</div>' +
-        '<div class="profile-foot">' +
+        (isVk ? '<div class="profile-foot">' +
           '<button type="button" class="btn btn-cream btn-block" data-action="sheet-logout">Выйти</button>' +
-        '</div>' +
+        '</div>' : '') +
       '</div>';
   }
 
@@ -3742,10 +3758,76 @@
     return '';
   }
 
+  function headerNavKey(name) {
+    if (name === 'menu' || name === 'item') return 'menu';
+    if (name === 'about' || name === 'reviews' || name === 'survey') return 'about';
+    if (name === 'contacts') return 'contacts';
+    if (name === 'orders') return 'orders';
+    if (name === 'profile') return 'profile';
+    if (name === 'cart') return 'cart';
+    return '';
+  }
+  function renderSiteHeader() {
+    var header = document.getElementById('site-header');
+    if (!header) return;
+    var key = headerNavKey(state.route && state.route.name);
+    var links = header.querySelectorAll('[data-header-nav]');
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].getAttribute('data-header-nav') === key) links[i].setAttribute('aria-current', 'page');
+      else links[i].removeAttribute('aria-current');
+    }
+    var badge = document.getElementById('site-cart-count');
+    if (badge) {
+      var n = cartCount();
+      badge.textContent = n ? String(n) : '';
+      badge.hidden = !n;
+    }
+  }
+  function siteFooterHTML() {
+    return '' +
+      '<footer class="site-footer">' +
+        '<div class="site-footer-inner">' +
+          '<div class="site-footer-col site-footer-col--brand">' +
+            '<a class="site-footer-brand" href="#/home"><img src="assets/img/logo.webp" width="46" height="46" alt=""><b>Кофе и десерты</b></a>' +
+            '<p>Уютная кофейня в Костроме. Готовим кофе, десерты и еду на вынос — заказ можно оформить онлайн и забрать без очереди.</p>' +
+            '<p class="site-footer-addr">' + esc(CFG.city + ', ' + CFG.address) + (CFG.addressNote ? '<br>' + esc(CFG.addressNote) : '') + '</p>' +
+          '</div>' +
+          '<div class="site-footer-col">' +
+            '<b>Меню</b>' +
+            '<a href="#/menu">Кофе и напитки</a>' +
+            '<a href="#/menu?cat=desserts">Десерты</a>' +
+            '<a href="#/menu?cat=burgers">Бургеры и еда</a>' +
+            '<a href="#/menu?cat=pizza">Пицца</a>' +
+          '</div>' +
+          '<div class="site-footer-col">' +
+            '<b>Покупателям</b>' +
+            '<a href="#/orders">Мои заказы</a>' +
+            '<a href="#/about">О нас</a>' +
+            '<a href="#/contacts">Контакты и карта</a>' +
+            '<a href="#/reviews">Отзывы</a>' +
+            '<a href="#/survey">Оставить отзыв</a>' +
+          '</div>' +
+          '<div class="site-footer-col">' +
+            '<b>Контакты</b>' +
+            '<a href="tel:' + esc(CFG.phoneRaw) + '">' + esc(CFG.phone) + '</a>' +
+            '<a href="' + esc(CFG.vk) + '" target="_blank" rel="noopener noreferrer">' + esc(CFG.vkLabel) + '</a>' +
+            '<a href="legal/terms.html" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>' +
+            '<a href="legal/privacy.html" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>' +
+          '</div>' +
+        '</div>' +
+        '<div class="site-footer-bottom">' +
+          '<span>© ' + new Date().getFullYear() + ' Кофе и десерты · ИП Кучерова Ирина Александровна</span>' +
+          '<span>ИНН 440100593664 · ОГРНИП 324440000024748</span>' +
+        '</div>' +
+      '</footer>';
+  }
+
   function render(opts) {
     opts = opts || {};
     var r = state.route;
     var html = '', title = CFG.name, showTabs = false, activeTab = '';
+    var isAdminRoute = /^admin/.test(r.name);
+    document.documentElement.classList.toggle('is-admin-route', isAdminRoute);
 
     switch (r.name) {
       case 'menu':
@@ -3799,10 +3881,11 @@
         activeTab = '';
     }
 
-    view.innerHTML = html;
+    view.innerHTML = html + (isAdminRoute ? '' : siteFooterHTML());
     tabbar.hidden = !showTabs;
     tabbar.innerHTML = showTabs ? tabbarHTML(activeTab) : '';
     document.title = title;
+    renderSiteHeader();
 
     var screenEl = view.querySelector('.screen');
     if (screenEl && opts.animate) {
@@ -3822,6 +3905,7 @@
 
   function renderTabbar() {
     if (!tabbar.hidden) tabbar.innerHTML = tabbarHTML(tabForRoute(state.route.name));
+    renderSiteHeader();
   }
 
   function refreshDishList() {
@@ -4316,7 +4400,7 @@
   function openAboutAppSheet() {
     openSheet(
       sheetHeader('О приложении', '') +
-      '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — мини-приложение кофейни в Костроме. Собирайте заказ в меню и забирайте кофе без очереди.</p>' +
+      '<p class="sheet-note" style="margin-top:12px">«Кофе и десерты» — сайт и мини-приложение кофейни в Костроме. Собирайте заказ в меню и забирайте кофе без очереди.</p>' +
       '<div class="kv-list">' +
         '<div class="kv-row"><span>Город</span><span>' + esc(CFG.city) + '</span></div>' +
         '<div class="kv-row"><span>Адрес</span><span>' + esc(CFG.address) + '</span></div>' +
