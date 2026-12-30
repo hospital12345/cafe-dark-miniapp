@@ -250,6 +250,7 @@
     adminLoading: false,
     adminDataSig: '',
     adminPendingStatus: {},
+    adminFreshIds: {},
     manageBusy: false,
     manageTab: 'offers',
     manageCat: 'all',
@@ -1096,8 +1097,9 @@
   var newOrderRingTimer = null;
   function hasPendingNewOrders() {
     var list = state.adminOrders || [];
+    var fresh = state.adminFreshIds || {};
     for (var i = 0; i < list.length; i++) {
-      if (list[i] && orderStatus(list[i]) === 'new') return true;
+      if (list[i] && fresh[list[i].id] && orderStatus(list[i]) === 'new') return true;
     }
     return false;
   }
@@ -1161,6 +1163,7 @@
     state.adminLoading = false;
     state.adminDataSig = '';
     state.adminPendingStatus = {};
+    state.adminFreshIds = {};
     stopNewOrderRing();
     stopPolling();
     adminSessionClear();
@@ -1205,19 +1208,23 @@
       }
       var sig = JSON.stringify([orders, surveys, data.catalog || null]);
       var changed = !hadBaseline || sig !== state.adminDataSig || opts.force;
+      if (!hadBaseline) state.adminFreshIds = {};
       state.adminOrders = orders;
       state.adminOrdersLoaded = true;
       state.adminSurveys = surveys;
       state.adminDataSig = sig;
       if (changed) rerenderKeepScroll(['admin', 'admin-stats', 'admin-surveys', 'admin-manage']);
       // звук и всплывающее объявление — только на экране заказов панели,
-      // не на экране ввода кода, не в статистике/управлении и не в других разделах
+      // не на экране ввода кода, не в статистике/управлении и не в других разделах.
+      // Старые заказы, загруженные при открытии панели, не озвучиваем и не «звоним» по ним:
+      // сигнал повторяется только по заказам, которые пришли уже при открытой панели.
       var onAdminScreen = state.route.name === 'admin' && state.adminAuthed && state.adminToken === reqToken && !document.hidden;
       if (fresh.length && onAdminScreen) {
+        state.adminFreshIds = state.adminFreshIds || {};
+        fresh.forEach(function (o) { state.adminFreshIds[o.id] = true; });
         announceNewOrders(fresh);
       } else if (onAdminScreen) {
-        // если на экране заказов есть непринятые заказы — поддерживаем повторный сигнал
-        syncNewOrderRing(true);
+        syncNewOrderRing(false);
       } else {
         stopNewOrderRing();
       }
@@ -1258,6 +1265,7 @@
   function syncRouteData() {
     var name = state.route.name;
     stopNewOrderRing();
+    if (name !== 'admin') state.adminFreshIds = {};
     if (name === 'menu' || name === 'home' || name === 'cart' || name === 'about' || name === 'contacts') {
       loadCatalogFromApi();
     }
@@ -4064,6 +4072,7 @@
       state.adminLoading = false;
       state.adminDataSig = '';
       state.adminPendingStatus = {};
+      state.adminFreshIds = {};
       unlockAnnouncements();
       adminSessionSave(state.adminToken, state.adminRole, expiresInSec);
       if (state.adminRole !== 'admin' && isAdminOnlyRoute(state.route.name)) {
@@ -4958,6 +4967,7 @@
         state.adminLoading = false;
         state.adminDataSig = '';
         state.adminPendingStatus = {};
+        state.adminFreshIds = {};
         state.adminFilter = 'active';
         state.adminSearch = '';
         adminSessionClear();
